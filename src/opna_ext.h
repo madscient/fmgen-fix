@@ -1,7 +1,7 @@
 // opna_ext.h
 //
 // fmgen 0.08 (Copyright (C) cisc 1998, 2003) を基にした追加実装。
-// fmgen 本体と同じ利用条件に従う (readme.txt を参照)。
+// fmgen 本体と同じ利用条件に従う (リポジトリ直下の readme.txt を参照)。
 //
 // fmgen 0.08 (cisc) に存在しない OPNBB (YM2610B) および
 // OPN2 (YM2612) の宣言。実装は opna_ext.cpp にある。
