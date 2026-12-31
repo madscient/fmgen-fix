@@ -1167,7 +1167,7 @@ bool OPNA::Init(uint c, uint r, bool ipflag, const char* path)
 	LoadRhythmSample(path);
 	
 	if (!adpcmbuf)
-		adpcmbuf = new uint8[0x40000];
+		adpcmbuf = new uint8[0x40000]();	// [FmGenEngine] 0 で埋める
 	if (!adpcmbuf)
 		return false;
 

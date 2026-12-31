@@ -39,7 +39,7 @@
 //		各音源の音量を調節する
 //		単位は約 1/2 dB
 //
-class PSG
+class PSG	// [FmGenEngine] データメンバに初期値を付けた
 {
 public:
 	typedef PSG_SAMPLETYPE Sample;
@@ -72,18 +72,18 @@ protected:
 	void MakeEnvelopTable();
 	static void StoreSample(Sample& dest, int32 data);
 	
-	uint8 reg[16];
+	uint8 reg[16] = {};
 
-	const uint* envelop;
-	uint olevel[3];
-	uint32 scount[3], speriod[3];
-	uint32 ecount, eperiod;
-	uint32 ncount, nperiod;
-	uint32 tperiodbase;
-	uint32 eperiodbase;
-	uint32 nperiodbase;
-	int volume;
-	int mask;
+	const uint* envelop = 0;
+	uint olevel[3] = {};
+	uint32 scount[3] = {}, speriod[3] = {};
+	uint32 ecount = 0, eperiod = 0;
+	uint32 ncount = 0, nperiod = 0;
+	uint32 tperiodbase = 0;
+	uint32 eperiodbase = 0;
+	uint32 nperiodbase = 0;
+	int volume = 0;
+	int mask = 0;
 
 	static uint enveloptable[16][64];
 	static uint noisetable[noisetablesize];

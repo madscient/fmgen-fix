@@ -33,7 +33,7 @@ fmgen-fix/
 
 `fmgen.h` は `types.h` を include しないので、すべての翻訳単位に `types.h` を
 強制インクルードする (MSVC は `/FI types.h`、GCC / Clang は `-include types.h`)。
-ソースは UTF-8 なので、MSVC では `/utf-8` を付ける。
+ソースは UTF-8 なので、MSVC では `/utf-8` を付ける。C++11 以降でビルドする。
 
 ## 変更点
 

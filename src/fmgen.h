@@ -45,7 +45,7 @@ namespace FM
 	class Chip;
 
 	//	Operator -------------------------------------------------------------
-	class Operator
+	class Operator	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		Operator();
@@ -94,21 +94,21 @@ namespace FM
 	private:
 		typedef uint32 Counter;
 		
-		Chip*	chip_;
-		ISample	out_, out2_;
-		ISample in2_;
+		Chip*	chip_ = 0;
+		ISample	out_ = 0, out2_ = 0;
+		ISample in2_ = 0;
 
 	//	Phase Generator ------------------------------------------------------
 		uint32	PGCalc();
 		uint32	PGCalcL();
 
-		uint	dp_;		// ΔP
-		uint	detune_;		// Detune
-		uint	detune2_;	// DT2
-		uint	multiple_;	// Multiple
-		uint32	pg_count_;	// Phase 現在値
-		uint32	pg_diff_;	// Phase 差分値
-		int32	pg_diff_lfo_;	// Phase 差分値 >> x
+		uint	dp_ = 0;		// ΔP
+		uint	detune_ = 0;		// Detune
+		uint	detune2_ = 0;	// DT2
+		uint	multiple_ = 0;	// Multiple
+		uint32	pg_count_ = 0;	// Phase 現在値
+		uint32	pg_diff_ = 0;	// Phase 差分値
+		int32	pg_diff_lfo_ = 0;	// Phase 差分値 >> x
 
 	//	Envelop Generator ---------------------------------------------------
 		enum	EGPhase { next, attack, decay, sustain, release, off };
@@ -123,42 +123,42 @@ namespace FM
 		ISample LogToLin(uint a);
 
 		
-		OpType	type_;		// OP の種類 (M, N...)
-		uint	bn_;		// Block/Note
-		int		eg_level_;	// EG の出力値
-		int		eg_level_on_next_phase_;	// 次の eg_phase_ に移る値
-		int		eg_count_;		// EG の次の変移までの時間
-		int		eg_count_diff_;	// eg_count_ の差分
-		int		eg_out_;		// EG+TL を合わせた出力値
-		int		tl_out_;		// TL 分の出力値
+		OpType	type_ = typeN;		// OP の種類 (M, N...)
+		uint	bn_ = 0;		// Block/Note
+		int		eg_level_ = 0;	// EG の出力値
+		int		eg_level_on_next_phase_ = 0;	// 次の eg_phase_ に移る値
+		int		eg_count_ = 0;		// EG の次の変移までの時間
+		int		eg_count_diff_ = 0;	// eg_count_ の差分
+		int		eg_out_ = 0;		// EG+TL を合わせた出力値
+		int		tl_out_ = 0;		// TL 分の出力値
 //		int		pm_depth_;		// PM depth
 //		int		am_depth_;		// AM depth
-		int		eg_rate_;
-		int		eg_curve_count_;
-		int		ssg_offset_;
-		int		ssg_vector_;
-		int		ssg_phase_;
+		int		eg_rate_ = 0;
+		int		eg_curve_count_ = 0;
+		int		ssg_offset_ = 0;
+		int		ssg_vector_ = 0;
+		int		ssg_phase_ = 0;
 
 
-		uint	key_scale_rate_;		// key scale rate
-		EGPhase	eg_phase_;
-		uint*	ams_;
-		uint	ms_;
+		uint	key_scale_rate_ = 0;		// key scale rate
+		EGPhase	eg_phase_ = off;
+		uint*	ams_ = 0;
+		uint	ms_ = 0;
 		
-		uint	tl_;			// Total Level	 (0-127)
-		uint	tl_latch_;		// Total Level Latch (for CSM mode)
-		uint	ar_;			// Attack Rate   (0-63)
-		uint	dr_;			// Decay Rate    (0-63)
-		uint	sr_;			// Sustain Rate  (0-63)
-		uint	sl_;			// Sustain Level (0-127)
-		uint	rr_;			// Release Rate  (0-63)
-		uint	ks_;			// Keyscale      (0-3)
-		uint	ssg_type_;	// SSG-Type Envelop Control
+		uint	tl_ = 0;			// Total Level	 (0-127)
+		uint	tl_latch_ = 0;		// Total Level Latch (for CSM mode)
+		uint	ar_ = 0;			// Attack Rate   (0-63)
+		uint	dr_ = 0;			// Decay Rate    (0-63)
+		uint	sr_ = 0;			// Sustain Rate  (0-63)
+		uint	sl_ = 0;			// Sustain Level (0-127)
+		uint	rr_ = 0;			// Release Rate  (0-63)
+		uint	ks_ = 0;			// Keyscale      (0-3)
+		uint	ssg_type_ = 0;	// SSG-Type Envelop Control
 
-		bool	keyon_;
-		bool	amon_;		// enable Amplitude Modulation
-		bool	param_changed_;	// パラメータが更新された
-		bool	mute_;
+		bool	keyon_ = false;
+		bool	amon_ = false;		// enable Amplitude Modulation
+		bool	param_changed_ = false;	// パラメータが更新された
+		bool	mute_ = false;
 		
 	//	Tables ---------------------------------------------------------------
 		static Counter rate_table[16];
@@ -184,14 +184,14 @@ namespace FM
 		friend void __stdcall FM_NextPhase(Operator* op);
 
 	public:
-		int		dbgopout_;
-		int		dbgpgout_;
+		int		dbgopout_ = 0;
+		int		dbgpgout_ = 0;
 		static const int32* dbgGetClTable() { return cltable; }
 		static const uint* dbgGetSineTable() { return sinetable; }
 	};
 	
 	//	4-op Channel ---------------------------------------------------------
-	class Channel4
+	class Channel4	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		Channel4();
@@ -217,13 +217,13 @@ namespace FM
 		
 	private:
 		static const uint8 fbtable[8];
-		uint	fb;
-		int		buf[4];
-		int*	in[3];			// 各 OP の入力ポインタ
-		int*	out[3];			// 各 OP の出力ポインタ
-		int*	pms;
-		int		algo_;
-		Chip*	chip_;
+		uint	fb = 31;			// 31 は fbtable[0] (フィードバックなし)
+		int		buf[4] = {};
+		int*	in[3] = {};			// 各 OP の入力ポインタ
+		int*	out[3] = {};			// 各 OP の出力ポインタ
+		int*	pms = 0;
+		int		algo_ = 0;
+		Chip*	chip_ = 0;
 
 		static void MakeTable();
 
@@ -236,7 +236,7 @@ namespace FM
 	};
 
 	//	Chip resource
-	class Chip
+	class Chip	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		Chip();
@@ -254,12 +254,12 @@ namespace FM
 	private:
 		void	MakeTable();
 
-		uint	ratio_;
-		uint	aml_;
-		uint	pml_;
-		int		pmv_;
-		OpType	optype_;
-		uint32	multable_[4][16];
+		uint	ratio_ = 0;
+		uint	aml_ = 0;
+		uint	pml_ = 0;
+		int		pmv_ = 0;
+		OpType	optype_ = typeN;
+		uint32	multable_[4][16] = {};
 	};
 }
 

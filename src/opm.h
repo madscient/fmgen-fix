@@ -74,7 +74,7 @@
 namespace FM
 {
 	//	YM2151(OPM) ----------------------------------------------------
-	class OPM : public Timer
+	class OPM : public Timer	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPM();
@@ -113,36 +113,36 @@ namespace FM
 		void	LFO();
 		uint	Noise();
 		
-		int		fmvolume;
+		int		fmvolume = 0;
 
-		uint	clock;
-		uint	rate;
-		uint	pcmrate;
+		uint	clock = 0;
+		uint	rate = 0;
+		uint	pcmrate = 0;
 
-		uint	pmd;
-		uint	amd;
-		uint	lfocount;
-		uint	lfodcount;
+		uint	pmd = 0;
+		uint	amd = 0;
+		uint	lfocount = 0;
+		uint	lfodcount = 0;
 
-		uint	lfo_count_;
-		uint	lfo_count_diff_;
-		uint	lfo_step_;
-		uint	lfo_count_prev_;
+		uint	lfo_count_ = 0;
+		uint	lfo_count_diff_ = 0;
+		uint	lfo_step_ = 0;
+		uint	lfo_count_prev_ = 0;
 
-		uint	lfowaveform;
-		uint	rateratio;
-		uint	noise;
-		int32	noisecount;
-		uint32	noisedelta;
+		uint	lfowaveform = 0;
+		uint	rateratio = 0;
+		uint	noise = 0;
+		int32	noisecount = 0;
+		uint32	noisedelta = 0;
 		
-		bool	interpolation;
-		uint8	lfofreq;
-		uint8	status;
-		uint8	reg01;
+		bool	interpolation = false;
+		uint8	lfofreq = 0;
+		uint8	status = 0;
+		uint8	reg01 = 0;
 
-		uint8	kc[8];
-		uint8	kf[8];
-		uint8	pan[8];
+		uint8	kc[8] = {};
+		uint8	kf[8] = {};
+		uint8	pan[8] = {};
 
 		Channel4 ch[8];
 		Chip	chip;

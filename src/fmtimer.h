@@ -11,7 +11,7 @@
 
 namespace FM
 {
-	class Timer
+	class Timer	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		void	Reset();
@@ -27,16 +27,16 @@ namespace FM
 		void	SetTimerB(uint data);
 		void	SetTimerControl(uint data);
 		
-		uint8	status;
-		uint8	regtc;
+		uint8	status = 0;
+		uint8	regtc = 0;
 	
 	private:
 		virtual void TimerA() {}
-		uint8	regta[2];
+		uint8	regta[2] = {};
 		
-		int32	timera, timera_count;
-		int32	timerb, timerb_count;
-		int32	timer_step;
+		int32	timera = 0, timera_count = 0;
+		int32	timerb = 0, timerb_count = 0;
+		int32	timer_step = 0;
 	};
 
 // ---------------------------------------------------------------------------

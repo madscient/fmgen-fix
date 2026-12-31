@@ -81,7 +81,7 @@
 namespace FM
 {
 	//	OPN Base -------------------------------------------------------
-	class OPNBase : public Timer
+	class OPNBase : public Timer	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPNBase();
@@ -98,20 +98,20 @@ namespace FM
 		void	SetPrescaler(uint p);
 		void	RebuildTimeTable();
 		
-		int		fmvolume;
+		int		fmvolume = 0;
 		
-		uint	clock;				// OPN クロック
-		uint	rate;				// FM 音源合成レート
-		uint	psgrate;			// FMGen  出力レート
-		uint	status;
-		Channel4* csmch;
+		uint	clock = 0;				// OPN クロック
+		uint	rate = 0;				// FM 音源合成レート
+		uint	psgrate = 0;			// FMGen  出力レート
+		uint	status = 0;
+		Channel4* csmch = 0;
 		
 
 		static  uint32 lfotable[8];
 	
 	private:
 		void	TimerA();
-		uint8	prescale;
+		uint8	prescale = 0;
 		
 	protected:
 		Chip	chip;
@@ -137,7 +137,7 @@ namespace FM
 	};
 
 	//	OPN2 Base ------------------------------------------------------
-	class OPNABase : public OPNBase
+	class OPNABase : public OPNBase	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPNABase();
@@ -188,53 +188,53 @@ namespace FM
 		void	WriteADPCMBMem(uint addr, uint8 data);
 
 	// FM 音源関係
-		uint8	pan[6];
-		uint8	fnum2[9];
+		uint8	pan[6] = {};
+		uint8	fnum2[9] = {};
 		
-		uint8	reg22;
-		uint	reg29;		// OPNA only?
+		uint8	reg22 = 0;
+		uint	reg29 = 0;		// OPNA only?
 		
-		uint	stmask;
-		uint	statusnext;
+		uint	stmask = 0;
+		uint	statusnext = 0;
 
-		uint32	lfocount;
-		uint32	lfodcount;
+		uint32	lfocount = 0;
+		uint32	lfodcount = 0;
 		
-		uint	fnum[6];
-		uint	fnum3[3];
+		uint	fnum[6] = {};
+		uint	fnum3[3] = {};
 		
 	// ADPCM 関係
 		ADPCMMemory* adpcmmem;	// [FmGenEngine] 追加
-		uint8*	adpcmbuf;		// ADPCM RAM
-		uint	adpcmmask;		// メモリアドレスに対するビットマスク
-		uint	adpcmnotice;	// ADPCM 再生終了時にたつビット
-		uint	startaddr;		// Start address
-		uint	stopaddr;		// Stop address
-		uint	memaddr;		// 再生中アドレス
-		uint	limitaddr;		// Limit address/mask
-		int		adpcmlevel;		// ADPCM 音量
-		int		adpcmvolume;
-		int		adpcmvol;
-		uint	deltan;			// ⊿N
-		int		adplc;			// 周波数変換用変数
-		int		adpld;			// 周波数変換用変数差分値
-		uint	adplbase;		// adpld の元
-		int		adpcmx;			// ADPCM 合成用 x
-		int		adpcmd;			// ADPCM 合成用 ⊿
-		int		adpcmout;		// ADPCM 合成後の出力
-		int		apout0;			// out(t-2)+out(t-1)
-		int		apout1;			// out(t-1)+out(t)
+		uint8*	adpcmbuf = 0;		// ADPCM RAM
+		uint	adpcmmask = 0;		// メモリアドレスに対するビットマスク
+		uint	adpcmnotice = 0;	// ADPCM 再生終了時にたつビット
+		uint	startaddr = 0;		// Start address
+		uint	stopaddr = 0;		// Stop address
+		uint	memaddr = 0;		// 再生中アドレス
+		uint	limitaddr = 0;		// Limit address/mask
+		int		adpcmlevel = 0;		// ADPCM 音量
+		int		adpcmvolume = 0;
+		int		adpcmvol = 0;
+		uint	deltan = 0;			// ⊿N
+		int		adplc = 0;			// 周波数変換用変数
+		int		adpld = 0;			// 周波数変換用変数差分値
+		uint	adplbase = 0;		// adpld の元
+		int		adpcmx = 0;			// ADPCM 合成用 x
+		int		adpcmd = 0;			// ADPCM 合成用 ⊿
+		int		adpcmout = 0;		// ADPCM 合成後の出力
+		int		apout0 = 0;			// out(t-2)+out(t-1)
+		int		apout1 = 0;			// out(t-1)+out(t)
 
-		uint	adpcmreadbuf;	// ADPCM リード用バッファ
-		bool	adpcmplay;		// ADPCM 再生中
-		int8	granuality;		
-		bool	adpcmmask_;
+		uint	adpcmreadbuf = 0;	// ADPCM リード用バッファ
+		bool	adpcmplay = false;		// ADPCM 再生中
+		int8	granuality = 0;		
+		bool	adpcmmask_ = false;
 
-		uint8	control1;		// ADPCM コントロールレジスタ１
-		uint8	control2;		// ADPCM コントロールレジスタ２
-		uint8	adpcmreg[8];	// ADPCM レジスタの一部分
+		uint8	control1 = 0;		// ADPCM コントロールレジスタ１
+		uint8	control2 = 0;		// ADPCM コントロールレジスタ２
+		uint8	adpcmreg[8] = {};	// ADPCM レジスタの一部分
 
-		int		rhythmmask_;
+		int		rhythmmask_ = 0;
 
 		Channel4 ch[6];
 
@@ -246,7 +246,7 @@ namespace FM
 	};
 
 	//	YM2203(OPN) ----------------------------------------------------
-	class OPN : public OPNBase
+	class OPN : public OPNBase	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPN();
@@ -277,15 +277,15 @@ namespace FM
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
 		
-		uint	fnum[3];
-		uint	fnum3[3];
-		uint8	fnum2[6];
+		uint	fnum[3] = {};
+		uint	fnum3[3] = {};
+		uint8	fnum2[6] = {};
 		
 		Channel4 ch[3];
 	};
 
 	//	YM2608(OPNA) ---------------------------------------------------
-	class OPNA : public OPNABase
+	class OPNA : public OPNABase	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPNA();
@@ -318,27 +318,27 @@ namespace FM
 	private:
 		struct Rhythm
 		{
-			uint8	pan;		// ぱん
-			int8	level;		// おんりょう
-			int		volume;		// おんりょうせってい
-			int16*	sample;		// さんぷる
-			uint	size;		// さいず
-			uint	pos;		// いち
-			uint	step;		// すてっぷち
-			uint	rate;		// さんぷるのれーと
+			uint8	pan = 0;		// ぱん
+			int8	level = 0;		// おんりょう
+			int		volume = 0;		// おんりょうせってい
+			int16*	sample = 0;		// さんぷる
+			uint	size = 0;		// さいず
+			uint	pos = 0;		// いち
+			uint	step = 0;		// すてっぷち
+			uint	rate = 0;		// さんぷるのれーと
 		};
 	
 		void	RhythmMix(Sample* buffer, uint count);
 
 	// リズム音源関係
 		Rhythm	rhythm[6];
-		int8	rhythmtl;		// リズム全体の音量
-		int		rhythmtvol;		
-		uint8	rhythmkey;		// リズムのキー
+		int8	rhythmtl = 0;		// リズム全体の音量
+		int		rhythmtvol = 0;		
+		uint8	rhythmkey = 0;		// リズムのキー
 	};
 
 	//	YM2610/B(OPNB) ---------------------------------------------------
-	class OPNB : public OPNABase
+	class OPNB : public OPNABase	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPNB();
@@ -368,17 +368,17 @@ namespace FM
 	private:
 		struct ADPCMA
 		{
-			uint8	pan;		// ぱん
-			int8	level;		// おんりょう
-			int		volume;		// おんりょうせってい
-			uint	pos;		// いち
-			uint	step;		// すてっぷち
+			uint8	pan = 0;		// ぱん
+			int8	level = 0;		// おんりょう
+			int		volume = 0;		// おんりょうせってい
+			uint	pos = 0;		// いち
+			uint	step = 0;		// すてっぷち
 
-			uint	start;		// 開始
-			uint	stop;		// 終了
-			uint	nibble;		// 次の 4 bit
-			int		adpcmx;		// 変換用
-			int		adpcmd;		// 変換用
+			uint	start = 0;		// 開始
+			uint	stop = 0;		// 終了
+			uint	nibble = 0;		// 次の 4 bit
+			int		adpcmx = 0;		// 変換用
+			int		adpcmd = 0;		// 変換用
 		};
 	
 		int		DecodeADPCMASample(uint);
@@ -387,14 +387,14 @@ namespace FM
 		static void InitADPCMATable();
 		
 	// ADPCMA 関係
-		uint8*	adpcmabuf;		// ADPCMA ROM
-		int		adpcmasize;
+		uint8*	adpcmabuf = 0;		// ADPCMA ROM
+		int		adpcmasize = 0;
 		ADPCMA	adpcma[6];
-		int8	adpcmatl;		// ADPCMA 全体の音量
-		int		adpcmatvol;		
-		uint8	adpcmakey;		// ADPCMA のキー
-		int		adpcmastep;
-		uint8	adpcmareg[32];
+		int8	adpcmatl = 0;		// ADPCMA 全体の音量
+		int		adpcmatvol = 0;		
+		uint8	adpcmakey = 0;		// ADPCMA のキー
+		int		adpcmastep = 0;
+		uint8	adpcmareg[32] = {};
  
 		static int jedi_table[(48+1)*16];
 
@@ -415,7 +415,7 @@ namespace FM
 	// [FmGenEngine] opna.h オリジナルの OPN2 は 3ch + 補間ワーク程度の
 	// スケルトン宣言のみで、6ch FM / DAC / ポート分割の実装が存在しなかった。
 	// FmGenEngine での完全実装にあたり、メンバ変数を 6ch + DAC 対応に修正した。
-	class OPN2 : public OPNBase
+	class OPN2 : public OPNBase	// [FmGenEngine] データメンバに初期値を付けた
 	{
 	public:
 		OPN2();
@@ -441,13 +441,13 @@ namespace FM
 		
 		// FM 6ch 分の F-Number レジスタ
 		// fnum[0-2]=port0(CH1-3), fnum[3-5]=port1(CH4-6)
-		uint	fnum[6];
-		uint	fnum3[3];
-		uint8	fnum2[9];	// F-Number 上位バイト (fnum2[6-8] は fnum3 用)
+		uint	fnum[6] = {};
+		uint	fnum3[3] = {};
+		uint8	fnum2[9] = {};	// F-Number 上位バイト (fnum2[6-8] は fnum3 用)
 		
 		// DAC チャンネル (YM2612 固有)
-		bool	dacen;		// 0x2B bit7: DAC 有効フラグ
-		int		dacout;		// 0x2A: DAC 出力値 (符号付き、スケール済み)
+		bool	dacen = false;		// 0x2B bit7: DAC 有効フラグ
+		int		dacout = 0;		// 0x2A: DAC 出力値 (符号付き、スケール済み)
 		
 		Channel4 ch[6];	// FM 6ch
 	};
