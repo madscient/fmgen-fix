@@ -1,7 +1,7 @@
 // opna_ext.cpp
 //
-// SPDX-License-Identifier: MIT
-// Copyright (c) 2026 FmGenEngine contributors
+// fmgen 0.08 (Copyright (C) cisc 1998, 2003) を基にした追加実装。
+// fmgen 本体と同じ利用条件に従う (readme.txt を参照)。
 //
 // OPNBB (YM2610B) と OPN2 (YM2612) の実装。
 // Channel4::SetMS/SetFB/Mute 等の inline 関数は fmgeninl.h で定義されるため、
