@@ -17,14 +17,15 @@ cisc 氏の FM 音源エミュレータライブラリ **fmgen 0.08** に、修�
 fmgen-fix/
 ├── readme.txt      fmgen の配布物に付属の文書 (利用条件の原文)
 ├── src/            ソースコード
-└── doc/
-    ├── CHANGES.md        fmgen 0.08 からの変更の一覧
-    └── ENCODING_NOTE.md  文字コードについて
+├── doc/
+│   ├── CHANGES.md        fmgen 0.08 からの変更の一覧
+│   └── ENCODING_NOTE.md  文字コードについて
+└── test/           開発用の試験の道具
 ```
 
 ## 使い方
 
-ビルド設定は含まない。`src/` をインクルードパスに加え、`src/` の次のファイルを
+ライブラリとしてのビルド設定は含まない。`src/` をインクルードパスに加え、`src/` の次のファイルを
 利用側のプロジェクトに加える。
 
 - `fmgen.cpp` `opna.cpp` `opm.cpp` `psg.cpp` `fmtimer.cpp` `file.cpp`

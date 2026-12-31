@@ -1,0 +1,72 @@
+# 試験の道具
+
+fmgen を直すときに使う、開発者向けの道具。音は出さない。
+
+| 道具 | 見ること |
+|---|---|
+| `opm_cmp` | OPM・OPP・OPZ を ymfm と標本ごとに比べ、違う項目を挙げる |
+| `out_hash` | 全チップの出力をハッシュにし、変えたつもりのない所が変わっていないかを見る |
+
+## ビルド
+
+Windows だけ (fmgen の `headers.h` が `windows.h` を include するため)。`opm_cmp` は、
+比べる相手の [ymfm-fix](https://github.com/madscient/ymfm-fix) をこのリポジトリの隣に clone してあるときに作る。
+
+```sh
+cmake -S test -B test/build -A x64
+cmake --build test/build --config Release
+```
+
+Release でビルドする。Debug では、fmgen と ymfm の `assert` がダイアログを出して止まる。
+
+| 変数 | 既定 | |
+|---|---|---|
+| `FMGEN_SRC_DIR` | このリポジトリの `src/` | 試験する fmgen。別の版の `src/` を渡すと、版どうしを比べられる |
+| `YMFM_SRC_DIR` | `../ymfm-fix/src` | 比べる相手 |
+
+ymfm のコードはこのリポジトリに入れない。
+
+## opm_cmp
+
+```sh
+test/build/Release/opm_cmp OPM          # 項目ごとに ok か NG。約 10 秒
+test/build/Release/opm_cmp OPM -v       # 値も全部出す
+```
+
+- チップ本来のレート (1 標本 = 64 クロック) で動かし、レート変換の影響を外して比べる
+- `M1` などの番号は `doc/plan.md` の項目
+- 正解は ymfm で、実チップではない。ymfm-fix は実チップの測定で直してあるが、測っていない項目もある
+- 終了コードは、違いが無ければ 0、あれば 1、使い方の誤りと、fmgen にまだ無いチップは 2
+
+道具そのものを変えたら、ymfm 自身を入れて違いが 0 になることを確かめる：
+
+```sh
+test/build/Release/opm_cmp OPM --dut ymfm:OPM
+test/build/Release/opm_cmp OPP --dut ymfm:OPP
+test/build/Release/opm_cmp OPZ --dut ymfm:OPZ
+```
+
+fmgen にチップを足したら、`makeFmgen` に載せる口を足す。
+
+## out_hash
+
+```sh
+test/build/Release/out_hash --check test/out_hash.txt   # 基準と比べる。約 5 秒
+test/build/Release/out_hash --write test/out_hash.txt   # 基準を書き直す
+```
+
+`<チップ>/<区画>/<レート>` ごとに、決まった乱数の書き込みをしてハッシュを取る。区画は機能ごとに分けて
+あり (`OPM/lfo`、`OPNA/ssg-eg` など)、どの機能の音が変わったかが分かる。
+
+使い方：
+
+1. 直す前に `--check` が 0 であることを見る
+2. 直した後に `--check` を走らせ、変わった区画が、変えるつもりだった所だけかを見る
+3. 直しと同じコミットで基準を書き直す
+
+- 表の作り方に浮動小数点の計算が入るので、コンパイラが違うと値が変わりうる (**未確認**)。基準は
+  MSVC 19.51 (x64、Release) のもの
+- fmgen には、初期化されないまま使われるメンバがある。`new` で確保したメモリを 0 で埋めて、値を決めている。
+  `--fill 204` のように埋める値を変えて `--check` すると、それに左右される区画が分かる
+- リズムの WAV は読まないので、OPNA のリズムは対象外
+- 無音の区画があれば、標準エラーに出して終了コード 2 で終わる

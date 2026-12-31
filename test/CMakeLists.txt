@@ -1,0 +1,56 @@
+# fmgen-fix の試験の道具。使い方は README.md
+
+cmake_minimum_required(VERSION 3.20)
+project(FmgenFixTest LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(FMGEN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src" CACHE PATH "試験する fmgen の src")
+set(YMFM_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../ymfm-fix/src" CACHE PATH "比べる相手の ymfm-fix の src")
+
+if (NOT WIN32)
+    message(FATAL_ERROR "fmgen の headers.h が windows.h を include するので、Windows でだけビルドできる")
+endif()
+
+set(FMGEN_SOURCES
+    ${FMGEN_SRC_DIR}/fmgen.cpp
+    ${FMGEN_SRC_DIR}/opm.cpp
+    ${FMGEN_SRC_DIR}/opna.cpp
+    ${FMGEN_SRC_DIR}/opna_ext.cpp
+    ${FMGEN_SRC_DIR}/psg.cpp
+    ${FMGEN_SRC_DIR}/fmtimer.cpp
+    ${FMGEN_SRC_DIR}/file.cpp
+)
+
+# fmgen のヘッダは types.h を自分では include しない
+if (MSVC)
+    set(FMGEN_OPTIONS /FI"${FMGEN_SRC_DIR}/types.h" /utf-8 /wd4244 /wd4267 /wd4838 /wd4996)
+else()
+    set(FMGEN_OPTIONS -include "${FMGEN_SRC_DIR}/types.h")
+endif()
+
+add_executable(out_hash out_hash.cpp ${FMGEN_SOURCES})
+target_include_directories(out_hash PRIVATE ${FMGEN_SRC_DIR})
+target_compile_options(out_hash PRIVATE ${FMGEN_OPTIONS})
+
+if (EXISTS "${YMFM_SRC_DIR}/ymfm_opm.cpp")
+    # fmgen の types.h の強制インクルードを ymfm に掛けないため、分けて組む
+    add_library(ymfm_ref STATIC ${YMFM_SRC_DIR}/ymfm_opm.cpp ${YMFM_SRC_DIR}/ymfm_opz.cpp)
+    target_include_directories(ymfm_ref PUBLIC ${YMFM_SRC_DIR})
+
+    add_executable(opm_cmp opm_cmp.cpp ${FMGEN_SOURCES})
+    target_include_directories(opm_cmp PRIVATE ${FMGEN_SRC_DIR})
+    target_compile_options(opm_cmp PRIVATE ${FMGEN_OPTIONS})
+    target_link_libraries(opm_cmp PRIVATE ymfm_ref)
+
+    # 内部の値を読むため。アクセス指定は MSVC の名前修飾に入るので、全部を同じ指定で組む
+    foreach (t ymfm_ref opm_cmp)
+        target_compile_definitions(${t} PRIVATE private=public protected=public _ALLOW_KEYWORD_MACROS NOMINMAX)
+    endforeach()
+    if (MSVC)
+        target_compile_options(ymfm_ref PRIVATE /utf-8)
+    endif()
+else()
+    message(WARNING "ymfm-fix が無いので opm_cmp を作らない: ${YMFM_SRC_DIR}")
+endif()
