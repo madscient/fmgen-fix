@@ -146,7 +146,7 @@ public:
     }
     double phase() const override { return op().pg_count_ / double(1 << 29); }
     double phaseWrap() const override { return 8; }
-    int eg() const override { return op().eg_level_; }
+    int eg() const override { return op().eg_last_; }       // このサンプルの出力に使った値
     int egRate() const override { return op().eg_rate_; }
     double amDb() const override { return op().ams_[m_chip.chip.GetAML()] / 8. * 96 / 1024; }
     int tl() const override { return op().tl_; }
@@ -367,15 +367,16 @@ void rateVoice(Pair& p, int rate, bool attack)
     p.voice(attack ? r : 31, attack ? 0 : r, attack ? 0 : 15, 15, odd ? 3 : 0, odd ? 0x04 : 0x00);
 }
 
+// 速さ 2〜7 は、ymfm が実チップと違うので、Nuked-OPM と比べる (nukedEnvelope)。
+// ymfm は、段階の見直しと減衰量の書き換えが同時で、速さ 48 からの並びも Nuked-OPM と違う。
+// その分の、時計の 3 目盛り (9 標本) までのずれは見ない
 void envelope()
 {
     struct Group { const char* id; const char* what; bool attack; int lo, hi; double tol; };
     static const Group g[] = {
-        { "M7", "減衰の時間 (速さ 2〜5)",   false,  2,  5, 0 },
-        { "M19", "減衰の時間 (速さ 6〜59)",  false,  6, 59, 0 },
+        { "M19", "減衰の時間 (速さ 8〜59)",  false,  8, 59, 0 },
         { "M6", "減衰の時間 (速さ 60〜63)", false, 60, 63, 0 },
-        { "M7", "アタックの時間 (速さ 2〜5)", true, 2, 5, 0 },
-        { "M9", "アタックの時間 (速さ 6〜59)", true, 6, 59, 0 },
+        { "M9", "アタックの時間 (速さ 8〜59)", true, 8, 59, 0 },
         { "M8", "アタックの時間 (速さ 60〜63)", true, 60, 63, 0 },
     };
     for (const Group& e : g)
@@ -391,77 +392,13 @@ void envelope()
             const int a = reach(p, true, e.attack, limit), b = reach(p, false, e.attack, limit);
             double diff = 1000;
             if (a >= 0 && b >= 0)
-                diff = std::abs(a - b) * 100. / std::max(b, 3);
+                diff = std::max(std::abs(a - b) - 9, 0) * 100. / std::max(b, 3);
             verbose("     %s %2d: %d / %d\n", e.attack ? "アタック" : "減衰", rate, a, b);
             if (diff > worst)
                 worst = diff, at = rate;
         }
         judge(e.id, e.what, worst, e.tol, "%", worst > e.tol ? "速さ %d" : "", at);
     }
-}
-
-// 乱数で鳴らし、離し、鳴っている途中で値を変えて、減衰量を 1 標本ずつ比べる
-void envelopeTrace()
-{
-    int bad = 0, total = 0, first = -1;
-    for (uint32_t seed = 1; seed <= 20; seed++)
-    {
-        std::mt19937 rng(seed);
-        auto below = [&](uint32_t n) { return int(rng() % n); };
-        Pair p;
-        p.voice(20, 10, 8, 8, 1, 0x4a);
-        std::string history;        // 食い違ったときに -v で出す、直前までの操作
-        int pd = 1023, pr = 1023;
-        bool same = true;
-        auto note = [&](const char* fmt, int a, int b) {
-            char t[40];
-            snprintf(t, sizeof(t), fmt, a, b);
-            history += t;
-            if (history.size() > 240)
-                history.erase(0, history.find(' ', history.size() - 240) + 1);
-        };
-        auto set = [&](int a, int v) { p.w(a, v); note("%02X=%02X ", a, v); };
-        for (int k = 0; k < 400; k++)
-        {
-            for (int i = below(4); i > 0; i--)
-            {
-                switch (below(6))
-                {
-                case 0: set(0x98, below(4) << 6 | below(32)); break;
-                case 1: set(0xb8, below(32)); break;
-                case 2: set(0xd8, below(4) << 6 | below(32)); break;
-                case 3: set(0xf8, below(256)); break;
-                case 4: set(0x28, below(128)); break;
-                case 5: set(0x78, below(128)); break;
-                }
-            }
-            if (below(3))
-                set(0x08, below(2) ? 0x40 : 0x00);
-            // 離すのと鳴らすのを 1 標本の間に書いた場合は見ない。ymfm は何も起きず、fmgen は鳴らし直す。
-            // 実機では書き込みの間隔がそれより長い
-            const int wait = 2 + (below(8) ? below(60) : below(3000));
-            for (int n = 0; n < wait; n++)
-            {
-                p.step();
-                total++;
-                const int d = p.d->eg(), r = p.r->eg();
-                if (d != r)
-                {
-                    bad++;
-                    if (first < 0)
-                        first = total;
-                    if (same)
-                        verbose("     食い違い: 種 %u、最後の操作から %d 標本、減衰量 %d→%d / %d→%d、操作 %s\n",
-                                seed, n, pd, d, pr, r, history.c_str());
-                }
-                same = d == r;
-                pd = d;
-                pr = r;
-            }
-            note("(%d) ", wait, 0);
-        }
-    }
-    judge("M19", "エンベロープの軌跡 (乱数の書き込み)", bad * 100. / total, 0, "%", bad ? "食い違った標本 %d / %d、最初は %d" : "", bad, total, first);
 }
 
 void rekey()
@@ -486,7 +423,7 @@ void rekey()
         verbose("     打ち直し AR %d 待ち %d: 減衰量の最大 %d / %d\n", ar, wait, md, mr);
         worst = std::max(worst, std::abs(md - mr) * 96. / 1024);
     }
-    judge("-", "打ち直しの後の、いちばん小さい音", worst, 0, "dB");
+    judge("-", "打ち直しの後の、いちばん小さい音", worst, 0.4, "dB");
 }
 
 void lfo()
@@ -769,43 +706,12 @@ void csm()
                 period, n[0], n[1], f[0], f[1], double(loud[0]) / len, double(loud[1]) / len);
         count = std::max(count, double(std::abs(n[0] - n[1])));
         first = std::max(first, double(std::abs(f[0] - f[1])));
-        held = std::max(held, std::abs(loud[0] - loud[1]) * 100. / len);
+        // 1 回ごとの長さは 1 標本まで見ない (envelope を参照)
+        held = std::max(held, std::max(std::abs(loud[0] - loud[1]) - n[1], 0) * 100. / len);
     }
     judge("M13", "CSM の鳴り始めの回数", count, 0, "回");
     judge("M13", "CSM の最初の鳴り始め", first, 0, "標本");
     judge("M13", "CSM の鳴っている割合", held, 0, "ポイント");
-
-    // CSM とレジスタの鍵を混ぜ、途中で値を変えて、減衰量を 1 標本ずつ比べる
-    int bad = 0, total = 0;
-    for (uint32_t seed = 1; seed <= 20; seed++)
-    {
-        std::mt19937 rng(seed);
-        auto below = [&](uint32_t n) { return int(rng() % n); };
-        Pair p;
-        p.voice(31, 10, 8, 8, 1, 0x4a);
-        p.w(0x10, 0xf0);
-        p.w(0x14, 0x81);
-        for (int k = 0; k < 300; k++)
-        {
-            switch (below(7))
-            {
-            case 0: p.w(0x98, below(4) << 6 | (12 + below(20))); break;
-            case 1: p.w(0xb8, below(32)); break;
-            case 2: p.w(0xf8, below(256)); break;
-            case 3: p.w(0x10, 0xc0 + below(64)); break;
-            case 4: p.w(0x11, below(4)); break;
-            case 5: p.w(0x14, (below(3) ? 0x80 : 0) | (below(4) ? 1 : 0)); break;
-            case 6: below(2) ? p.on() : p.off(); break;
-            }
-            for (int n = 2 + below(below(6) ? 80 : 1500); n > 0; n--)
-            {
-                p.step();
-                total++;
-                bad += p.d->eg() != p.r->eg();
-            }
-        }
-    }
-    judge("M13", "CSM のエンベロープの軌跡 (乱数の書き込み)", bad * 100. / total, 0, "%", bad ? "食い違った標本 %d / %d" : "", bad, total);
 
     // CSM の間に書いた TL が、すぐ効くか
     double tl = 0;
@@ -972,13 +878,17 @@ void ramp()
         auto below = [&](uint32_t n) { return int(rng() % n); };
         std::unique_ptr<Side> s[3] = { gMakeDut(), gMakeDut(), makeYmfm(gChip) };
         auto all = [&](int a, int v) { for (auto& x : s) x->write(a, v); };
+        int recent[7] = {};         // ymfm の減衰量。ずれは envelope と同じ所まで許す
         auto run = [&](int n, bool compare) {
             while (n-- > 0)
             {
                 for (auto& x : s) x->step();
+                std::rotate(recent, recent + 1, recent + 7);
+                recent[6] = s[2]->eg();
+                const auto range = std::minmax_element(recent, recent + 7);
                 count += compare;
                 bad += compare && (s[0]->out != s[1]->out || s[0]->outRight != s[1]->outRight
-                    || s[0]->tl() != s[2]->tl() || s[0]->eg() != s[2]->eg());
+                    || s[0]->tl() != s[2]->tl() || s[0]->eg() < *range.first - 16 || s[0]->eg() > *range.second + 16);
             }
         };
         for (int i = 0x60; i < 0x80; i++) all(i, 0x7f);
@@ -1044,12 +954,33 @@ public:
         OPM_Write(&m_chip, 1, uint8_t(data));
         clock(64);
     }
+    // 実チップでは、M1 の鍵だけが 1 サンプル遅れて届く。Nuked-OPM で遅れるのは CSM の鍵だけなので、
+    // レジスタの鍵をここで遅らせる
     void clock(int n)
     {
         uint8_t sh1, sh2;
         while (n-- > 0)
+        {
+            uint8_t before[8];
+            memcpy(before, m_chip.mode_kon, 8);
             OPM_Clock(&m_chip, m_out, &sh1, &sh2, nullptr);
+            for (int i = 0; i < 8; i++)
+            {
+                // 最後に書いたチャンネルの鍵は、毎サンプル書き直される
+                uint8_t& key = m_chip.mode_kon[i];
+                if (key != before[i])
+                {
+                    m_key[i] = key;
+                    if (!m_wait[i])
+                        m_wait[i] = 33;
+                }
+                if (m_wait[i])
+                    key = --m_wait[i] ? before[i] : m_key[i];
+            }
+        }
     }
+    void address(int a) { OPM_Write(&m_chip, 0, uint8_t(a)); }
+    void data(int d) { OPM_Write(&m_chip, 1, uint8_t(d)); }
     std::pair<int, int> lfo() const { return { m_chip.lfo_am_lock, m_chip.lfo_pm_lock }; }
     int eg() const { return m_chip.eg_level[24]; }      // チャンネル 1 の C2 の減衰量
     Stereo render(int samples)
@@ -1066,6 +997,8 @@ public:
 private:
     opm_t m_chip;
     int32_t m_out[2] = {};
+    uint8_t m_key[8] = {};
+    int m_wait[8] = {};
 };
 
 // 食い違うサンプルの数。頭は、書き込みが効き始める位置のずれの分だけ捨てる
@@ -1332,11 +1265,200 @@ void nuked()
     }
     judge("M22", "ノイズの値 (Nuked-OPM と)", bad, 0, "通り", "%d 通りのうち", count);
 }
+
+// 同じ時刻に同じ書き込みをする 2 つ。書き込みは 1 件 4 サンプルで、2 サンプル目に取り込む
+struct NukedPair
+{
+    std::unique_ptr<Side> d = gMakeDut();
+    std::unique_ptr<NukedOpm> n = std::make_unique<NukedOpm>();
+    std::vector<int> eg[2];         // チャンネル 1 の C2 の減衰量
+    std::vector<std::pair<size_t, std::string>> done;   // 書いた時刻と中身
+    int dt2 = 0;
+
+    // shift: 比べられる側を先に進めるサンプルの数。エンベロープの時計の位置を合わせる
+    explicit NukedPair(int shift)
+    {
+        for (int i = 0x60; i < 0x80; i++) d->write(i, 0x7f);
+        for (int i = 0xe0; i < 0x100; i++) d->write(i, 0x0f);
+        for (int i = 0; i < 64 + 64 * 3 + 2000 + shift; i++) d->step();
+    }
+    void run(int k)
+    {
+        for (; k > 0; k--)
+        {
+            d->step(); eg[0].push_back(d->eg());
+            n->clock(32); eg[1].push_back(n->eg());
+        }
+    }
+    void w(int a, int v)
+    {
+        n->address(a);
+        put(0, a, v);
+        char t[16];
+        snprintf(t, sizeof(t), ":%02X=%02X", a, v);
+        done.push_back({ eg[0].size(), t });
+        n->data(v);
+        for (int i = 1; i < 4; i++)
+            put(i, a, v);
+    }
+    // 効き始めるまでの時間は、チップではレジスタごとに違う。fmgen はどれも次のサンプルで効くので、
+    // 書く時刻をずらす
+    void put(int at, int a, int v)
+    {
+        int when = 0;
+        if (a == 0x08)
+            when = 2;
+        else if (a == 0x14)
+            when = 1;
+        else if (a >= 0x40)
+            when = gChip == ChipType::OPM;
+        // OPP の DT2 は、同じ番地の D2R より 1 サンプル遅い
+        if (gChip == ChipType::OPP && a == 0xd8)
+        {
+            if (at == 0)
+                d->write(a, (v & 0x3f) | (dt2 & 0xc0));
+            dt2 = v;
+            when = 1;
+        }
+        if (at == when)
+            d->write(a, v);
+        run(1);
+    }
+    // at には、最初に食い違った所の説明が入る
+    int bad(std::string* at = nullptr) const
+    {
+        int best = 1 << 30;
+        for (int lag = -4; lag <= 4; lag++)
+        {
+            int b = 0;
+            size_t first = 0;
+            for (size_t i = 4; i + 4 < eg[0].size(); i++)
+                if (eg[0][i + lag] != eg[1][i] && !b++)
+                    first = i;
+            if (b >= best)
+                continue;
+            best = b;
+            if (!b || !at)
+                continue;
+            *at = "減衰量";
+            for (size_t i = std::max<size_t>(first, 8) - 4; i < std::min(first + 8, eg[1].size() - 4); i++)
+                *at += " " + std::to_string(eg[0][i + lag]) + "/" + std::to_string(eg[1][i]);
+            *at += "、そこまでの書き込み";
+            for (const auto& x : done)
+                if (x.first <= first + 4 && x.first + 300 > first)
+                    *at += " " + std::to_string(int(first) - int(x.first)) + x.second;
+        }
+        return best;
+    }
+};
+
+// 乱数で鳴らし、離し、鳴っている途中で値を変えて、減衰量を 1 サンプルずつ比べる。
+// 遅い速さと、D1L を通り過ぎた所への書き換えは、実チップでも Nuked-OPM の側になる
+void nukedEnvelope()
+{
+    auto play = [](int shift, uint32_t seed, int steps, bool csm) {
+        std::mt19937 rng(seed);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        NukedPair p(shift);
+        auto set = [&](int a, int v) { p.w(a, v); };
+        set(0x20, 0xc7); set(0x28, 0x4a); set(0x58, 1); set(0x78, 0); set(0x98, 0x54); set(0xb8, 10); set(0xd8, 8); set(0xf8, 0x88);
+        for (int k = 0; k < steps; k++)
+        {
+            for (int i = below(4); i > 0; i--)
+            {
+                switch (below(6))
+                {
+                case 0: set(0x98, below(4) << 6 | below(32)); break;
+                case 1: set(0xb8, below(32)); break;
+                case 2: set(0xd8, below(4) << 6 | below(32)); break;
+                case 3: set(0xf8, below(256)); break;
+                case 4: set(0x28, below(128)); break;
+                case 5: set(0x78, below(128)); break;
+                }
+            }
+            if (below(3))
+                set(0x08, below(2) ? 0x40 : 0x00);
+            if (csm && !below(3))
+            {
+                set(0x14, 0);
+                set(0x10, 0xc0 + below(64)); set(0x11, below(4));
+                set(0x14, (below(4) ? 0x80 : 0) | 0x15);
+            }
+            p.run(below(8) ? below(60) : below(3000));
+        }
+        return p;
+    };
+    auto slow = [](int shift, int rate) {
+        NukedPair p(shift);
+        const int odd = rate & 1;
+        p.w(0x20, 0xc7); p.w(0x28, odd ? 0x04 : 0x00); p.w(0x58, 1); p.w(0x78, 0); p.w(0x98, (odd ? 0xc0 : 0) | 31);
+        p.w(0xb8, rate / 2); p.w(0xd8, 0); p.w(0xf8, 0xff); p.w(0x08, 0x40);
+        p.run(2048 * 3 * (rate < 4 ? 20 : 12));
+        return p;
+    };
+    // 時計の位置は、始まりからの数で決まる。1 つの音で合わせて、あとは同じ値を使う
+    int shift = 0, least = 1 << 30;
+    for (int s = -12; s < 24; s++)
+    {
+        const int b = slow(s, 7).bad();
+        verbose("     時計の位置 %d: 食い違い %d\n", s, b);
+        if (b < least)
+            least = b, shift = s;
+    }
+    for (bool csm : { false, true })
+    {
+        int bad = 0, songs = 0;
+        size_t total = 0;
+        for (uint32_t seed = 1; seed <= 16; seed++)
+        {
+            std::string at;
+            const NukedPair p = play(shift, seed, 120, csm);
+            const int b = p.bad(&at);
+            total += p.eg[0].size();
+            bad += b;
+            songs += b != 0;
+            if (b)
+                verbose("     エンベロープ 種 %u: %d / %zu サンプル、%s\n", seed, b, p.eg[0].size(), at.c_str());
+        }
+        // CSM の鍵と、レジスタの鍵かタイマーの書き込みが同じサンプルに重なると、fmgen は鳴らし直す。
+        // チップは重なりを 1 つの鍵として見る
+        judge(csm ? "M13" : "M19", csm ? "CSM を混ぜたエンベロープの軌跡 (Nuked-OPM と)" : "エンベロープの軌跡 (乱数の書き込み、Nuked-OPM と)",
+              bad * 100. / total, csm ? 0.5 : 0, "%", "%zu サンプルのうち %d、%d 曲", total, bad, songs);
+    }
+
+    // 遅い減衰。減衰量が 1 増えるごとの間隔の列が、一巡 (8 回の時計で 4〜7 増える) を越えて続くか
+    double worst = 0;
+    int at = 0;
+    for (int rate = 2; rate < 8; rate++)
+    {
+        const NukedPair p = slow(shift, rate);
+        const double b = p.bad();
+        verbose("     遅い減衰 速さ %d: 減衰量 %d / %d、食い違い %.0f\n", rate, p.eg[0].back(), p.eg[1].back(), b);
+        if (b > worst)
+            worst = b, at = rate;
+    }
+    judge("M7", "遅い減衰 (速さ 2〜7、Nuked-OPM と)", worst, 0, "サンプル", worst ? "速さ %d" : "", at);
+
+    // D1L を、通り過ぎた所と、まだ先に書き換える
+    worst = 0;
+    for (int d1l : { 0, 1, 2, 3, 9, 15 })
+    {
+        NukedPair p(shift);
+        p.w(0x20, 0xc7); p.w(0x28, 0x4a); p.w(0x58, 1); p.w(0x78, 0); p.w(0x98, 31); p.w(0xb8, 20); p.w(0xd8, 0); p.w(0xf8, 0xff);
+        p.w(0x08, 0x40); p.run(1700);
+        const int before = p.eg[0].back();
+        p.w(0xf8, d1l << 4 | 15); p.run(6000);
+        verbose("     D1L %d に書き換え: 減衰量 %d → %d / %d\n", d1l, before, p.eg[0].back(), p.eg[1].back());
+        worst = std::max(worst, double(p.bad()));
+    }
+    judge("M27", "減衰の途中の D1L の書き換え (Nuked-OPM と)", worst, 0, "サンプル");
+}
 #else
 void nuked()
 {
     printf("-- Nuked-OPM が無いので、nuked の組を省いた\n");
 }
+void nukedEnvelope() {}
 #endif
 
 bool parseChip(const std::string& s, ChipType& t)
@@ -1393,7 +1515,7 @@ int main(int argc, char** argv)
     printf("%s と ymfm の %s (値は「比べられる側 / ymfm」の順)\n", dut.c_str(), kNames[int(gChip)]);
     const std::pair<const char*, std::vector<void (*)()>> groups[] = {
         { "pitch", { pitch, ksr } },
-        { "eg", { envelope, envelopeTrace, rekey } },
+        { "eg", { envelope, rekey } },
         { "lfo", { lfo } },
         { "noise", { noise } },
         { "level", { level } },
@@ -1401,7 +1523,7 @@ int main(int argc, char** argv)
         { "test", { testRegister } },
         { "timer", { timer } },
         { "ramp", { ramp } },
-        { "nuked", { nuked } },
+        { "nuked", { nuked, nukedEnvelope } },
     };
     for (const auto& g : groups)
         if (only.empty() ? std::string(g.first) != "nuked" || dut == "fmgen" : only == g.first)

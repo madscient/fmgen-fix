@@ -226,6 +226,7 @@ void FM::Operator::Reset()
 	ShiftPhase(off);
 	ssg_phase_ = 0;
 	keys_ = 0;			// [FmGenEngine] 追加
+	keyon_ = false;
 	eg_hold_ = false;
 
 	// PG part
@@ -493,43 +494,47 @@ inline void Operator::SetEGRate(uint rate)
 	eg_rate_ = rate;
 }
 
-//	[FmGenEngine] 追加。EG の 1 回の変化量 (0-8)
-//	8 回で一巡し、rate の下位 2 ビットで、多く進む回が決まる (bit n が n 回目)。
-//	rate 48 からは毎回進み、4 増えるごとに量が倍になる
-static inline int EGIncrement(uint rate, uint step)
+//	[FmGenEngine] 追加。EG の時計が count になったときの変化量 (0-8)
+//	rate 48 より下は、4 減るごとに進む間隔が倍になる。48 からは毎回進み、4 増えるごとに量が
+//	倍になる。どちらも 8 回で一巡し、rate の下位 2 ビットで、多く進む回が決まる (bit n が n 回目)。
+//	rate 0・1 は進まない。fast は、48 からの側で見る時計の値
+static inline int EGIncrement(uint rate, uint count, uint fast)
 {
 	static const uint8 slow[4] = { 0xaa, 0xba, 0xee, 0xfe };
-	static const uint8 fast[4] = { 0x00, 0x88, 0xaa, 0xee };
+	static const uint8 more[4] = { 0x00, 0x11, 0x55, 0x77 };
 	if (rate >= 60)
 		return 8;
 	if (rate >= 48)
-		return (1 << ((rate - 48) >> 2)) << ((fast[rate & 3] >> step) & 1);
-	if (rate >= 8)
-		return (slow[rate & 3] >> step) & 1;
-	// 遅い側の端は、下位 2 ビットの規則から外れる
-	return rate < 2 ? 0 : (slow[rate < 6 ? 0 : 2] >> step) & 1;
+		return (1 << ((rate - 48) >> 2)) << ((more[rate & 3] >> (fast & 7)) & 1);
+	uint shift = 11 - (rate >> 2);
+	if (rate < 2 || (count & ((1 << shift) - 1)))
+		return 0;
+	return (slow[rate & 3] >> ((count >> shift) & 7)) & 1;
 }
 
 //	EG 計算
-//	[FmGenEngine] 回数を自分で数えず、チップに 1 つの時計の値 (count) から決める
+//	[FmGenEngine] 回数を自分で数えず、チップに 1 つの時計の値 (count) から決める。OPM では使わない
 void FM::Operator::EGCalc(uint count)
 {
 	// 段階を移るかは、時計が進むときに、その時点の設定で決める
 	if (eg_phase_ == attack && eg_level_ == 0)
 		ShiftPhase(decay);
-	if (eg_phase_ == decay && !ssg_type_ && eg_level_ >= eg_level_on_next_phase_)
+	// SL は一致だけを見る。通り過ぎた所に SL を書き換えると、そのまま減り続ける
+	if (eg_phase_ == decay && !ssg_type_ && eg_level_ >> 4 == eg_level_on_next_phase_ >> 4)
 		ShiftPhase(sustain);
 
-	uint shift = eg_rate_ >> 2;
-	if ((count << shift) & 0x7ff)
+	// OPN の時計は 12 ビットで、0 を飛ばして 1〜4095 を回る。rate 2〜7 では、下位のビットが
+	// 効く所まで数えない。速い側は、次の値を見る
+	uint timer = count % 4095 + 1;
+	int inc = EGIncrement(eg_rate_, timer, timer + 1);
+	if (!inc)
 		return;
-	int inc = EGIncrement(eg_rate_, (shift < 11 ? count >> (11 - shift) : count) & 7);
 
 	if (eg_phase_ == attack)
 	{
 		// rate 62 からは、キーオンのときに一度に最大になる。アタックの途中で 62 以上に
 		// 変えると、進まなくなる
-		if (inc && eg_rate_ < 62)
+		if (eg_rate_ < 62)
 			eg_level_ -= ((eg_level_ + 1) * inc + 15) >> 4;
 		EGUpdate();
 	}
@@ -538,7 +543,12 @@ void FM::Operator::EGCalc(uint count)
 		if (!ssg_type_)
 		{
 			eg_level_ += inc;
-			if (eg_phase_ != decay && eg_level_ >= eg_level_on_next_phase_)
+			if (eg_phase_ == decay)
+			{
+				if (eg_level_ >= 0x400)
+					ShiftPhase(off);
+			}
+			else if (eg_level_ >= eg_level_on_next_phase_)
 				ShiftPhase(EGPhase(eg_phase_+1));
 			EGUpdate();
 		}
@@ -571,6 +581,48 @@ inline void FM::Operator::EGStep()
 		return;
 	for (uint n = chip_->GetEGTicks(); n > 0; n--)
 		EGCalc(chip_->GetEGCount() - n + 1);
+}
+
+//	[FmGenEngine] 追加。OPM の EG。段階は 1 サンプルごとに見直し、減衰量は時計の進むサンプルに
+//	変わる。その変化量は、見直す前の段階で決まる。出力を計算した後に呼ぶ
+inline void FM::Operator::EGStepM()
+{
+	for (uint n = chip_->GetTicks(); n > 0; n--)
+	{
+		eg_last_ = eg_level_;
+		if (eg_phase_ == off)
+			return;
+
+		EGPhase phase = eg_phase_;
+		uint rate = eg_rate_;
+		bool reached = eg_level_ >> 4 == int(sl_) >> 1;
+		if (phase != attack && eg_level_ >= 0x3f0)
+		{
+			ShiftPhase(off);
+			return;
+		}
+		if (phase == attack ? eg_level_ == 0 : phase == decay && reached)
+		{
+			eg_phase_ = EGPhase(phase + 1);
+			UpdateEGRate();
+		}
+
+		// OPM の速い側は、時計のいちばん下の桁だけが、先に次の値になっている
+		uint count;
+		int inc = chip_->GetEGTime(n - 1, count) ? EGIncrement(rate, count, count ^ 1) : 0;
+		if (!inc)
+			continue;
+		if (phase == attack)
+		{
+			// rate 62 からは、キーオンのときに一度に最大になる。アタックの途中で 62 以上に
+			// 変えると、進まなくなる
+			if (rate < 62 && eg_level_)
+				eg_level_ -= ((eg_level_ + 1) * inc + 15) >> 4;
+		}
+		else if (phase != decay || !reached)
+			eg_level_ += inc;
+		EGUpdate();
+	}
 }
 
 //	PG 計算
@@ -611,10 +663,13 @@ template<bool lfo>
 inline FM::ISample FM::Operator::Calc(int mod)
 {
 	uint32 pg = lfo ? PGCalcL() : PGCalc();
-	EGStep();
+	if (type_ != typeM)
+		EGStep();
 	int pgin = int(pg >> (20+FM_PGBITS-FM_OPSINBITS)) + mod;
 	out2_ = out_;
 	out_ = LogToLin(eg_out_ + SINE(pgin) + (lfo ? ams_[chip_->GetAML()] : 0));
+	if (type_ == typeM)
+		EGStepM();
 
 	dbgopout_ = out_;
 	return out_;
@@ -628,17 +683,17 @@ inline FM::ISample FM::Operator::CalcFB(uint fb)
 	return Calc<lfo>(fb < 31 ? (out_ + out2_) >> (fb + 2) : 0);
 }
 
-//	[FmGenEngine] ノイズ。減衰量は 4 刻みで効き、AM も掛かる。noise & 1 ? lv : ~lv
+//	[FmGenEngine] OPM のノイズ。減衰量は 4 刻みで効き、AM も掛かる。noise & 1 ? lv : ~lv
 template<bool lfo>
 inline FM::ISample FM::Operator::CalcN(uint noise)
 {
 	lfo ? PGCalcL() : PGCalc();
-	EGStep();
 
 	int eg = (eg_out_ + (lfo ? ams_[chip_->GetAML()] : 0)) >> (1 + 2);
 	int lv = (0xff - (Min(eg, 0x3ff) >> 2)) << 3;
 	out2_ = out_;
 	out_ = eg < 0x3ff ? lv ^ ((noise & 1) - 1) : 0;
+	EGStepM();
 
 	dbgopout_ = out_;
 	return out_;
@@ -739,6 +794,7 @@ inline ISample Channel4::CalcAll(uint noise)
 
 	ISample pm1 = op[0].Out(), pc1 = op[1].Out();
 	ISample m1 = op[0].CalcFB<lfo>(fb);
+	op[0].UpdateKey();
 	ISample c1, m2;
 	int mod;			// C2 への入力
 	switch (algo_)

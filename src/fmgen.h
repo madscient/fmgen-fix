@@ -121,8 +121,10 @@ namespace FM
 		
 		void	KeyOn();
 		void	KeyOff();
+		void	UpdateKey();	// [FmGenEngine] 追加
 		void	EGCalc(uint count);
 		void	EGStep();
+		void	EGStepM();		// [FmGenEngine] 追加
 		void	ShiftPhase(EGPhase nextphase);
 		void	SSGShiftPhase(int mode);
 		void	SetEGRate(uint);
@@ -135,6 +137,7 @@ namespace FM
 		OpType	type_ = typeN;		// OP の種類 (M, N...)
 		uint	bn_ = 0;		// Block/Note
 		int		eg_level_ = 0;	// EG の出力値
+		int		eg_last_ = 0;	// 1 サンプル前の eg_level_ (OPM)
 		int		eg_level_on_next_phase_ = 0;	// 次の eg_phase_ に移る値
 		int		eg_out_ = 0;		// EG+TL を合わせた出力値
 		int		tl_out_ = 0;		// TL 分の出力値
@@ -162,6 +165,8 @@ namespace FM
 		uint	ssg_type_ = 0;	// SSG-Type Envelop Control
 
 		uint8	keys_ = 0;
+		bool	keyon_ = false;		// EG に伝わった鍵
+		bool	late_ = false;		// 鍵が 1 サンプル遅れて伝わる (OPM の M1)
 		bool	eg_hold_ = false;
 		bool	amon_ = false;		// enable Amplitude Modulation
 		bool	param_changed_ = false;	// パラメータが更新された
@@ -266,6 +271,8 @@ namespace FM
 		uint	GetTicks() { return ticks_; }	// Clock で進んだチップのサンプルの数
 		uint	GetEGTicks() { return eg_ticks_; }	// このサンプルで進んだ数
 		uint	GetEGCount() { return eg_count_; }	// 進んだ後の値
+		// Clock で進んだうちの、後ろから back 番目のサンプルで、時計が進んだか。count はその値
+		bool	GetEGTime(uint back, uint& count);
 
 	private:
 		void	MakeTable();

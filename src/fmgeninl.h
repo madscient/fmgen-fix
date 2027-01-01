@@ -48,6 +48,9 @@ inline void Operator::KeyOn()
 	{
 		if (param_changed_)		// [FmGenEngine] 追加。今の音程の KSR でアタックの速さを決める
 			Prepare();
+		// [FmGenEngine] 追加。鍵が入るサンプルでは、減衰は進まない
+		if (type_ == typeM)
+			eg_level_ = eg_last_;
 		ssg_phase_ = -1;
 		ShiftPhase(attack);
 		EGUpdate();
@@ -58,18 +61,29 @@ inline void Operator::KeyOn()
 //	キーオフ
 inline void	Operator::KeyOff()
 {
+	// [FmGenEngine] 追加。離したサンプルでは、アタックは進まない
+	if (type_ == typeM && eg_phase_ == attack)
+		eg_level_ = eg_last_;
 	ShiftPhase(release);
 }
 
-//	[FmGenEngine] 追加
+//	[FmGenEngine] 追加。late_ なら、次のサンプルを計算した後に Channel4 が伝える
 inline void Operator::SetKey(uint key, bool on)
 {
-	uint8 keys = on ? keys_ | key : keys_ & ~key;
-	if (!keys_ && keys)
-		KeyOn();
-	else if (keys_ && !keys)
-		KeyOff();
-	keys_ = keys;
+	UpdateKey();
+	keys_ = on ? keys_ | key : keys_ & ~key;
+	if (!late_)
+		UpdateKey();
+}
+
+//	[FmGenEngine] 追加。鍵の変化を EG に伝える
+inline void Operator::UpdateKey()
+{
+	bool on = keys_ != 0;
+	if (keyon_ == on)
+		return;
+	keyon_ = on;
+	on ? KeyOn() : KeyOff();
 }
 
 inline void Operator::SetCSMKey(bool on, bool hold)
@@ -81,7 +95,7 @@ inline void Operator::SetCSMKey(bool on, bool hold)
 //	オペレータは稼働中か？
 inline int Operator::IsOn()
 {
-	return eg_phase_ - off;
+	return eg_phase_ != off || keyon_ != (keys_ != 0) || eg_last_ != eg_level_;
 }
 
 //	Detune (0-7)
@@ -202,6 +216,7 @@ inline void Channel4::SetType(OpType type)
 {
 	for (int i=0; i<4; i++)
 		op[i].type_ = type;
+	op[0].late_ = type == typeM;	// [FmGenEngine] 追加
 }
 
 //	セルフ・フィードバックレートの設定 (0-7)
@@ -284,6 +299,13 @@ inline void Chip::Clock()
 			eg_ticks_++;
 		}
 	}
+}
+
+inline bool Chip::GetEGTime(uint back, uint& count)
+{
+	int pos = int(eg_div_) - int(back);
+	count = eg_count_ - (pos < 0 ? (2 - pos) / 3 : 0);
+	return pos % 3 == 0;
 }
 
 inline uint Chip::Skip(uint nsamples)
