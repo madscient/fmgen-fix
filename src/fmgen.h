@@ -77,7 +77,7 @@ namespace FM
 		void	SetSL(uint sl);
 		void	SetSSGEC(uint ssgec);
 		void	SetFNum(uint fnum);
-		void	SetDPBN(uint dp, uint bn);
+		void	SetPitch(int pitch);	// [FmGenEngine] SetDPBN を置き換え (OPM 系)
 		void	SetMode(bool modulator);
 		void	SetAMON(bool on);
 		void	SetMS(uint ms);
@@ -109,6 +109,13 @@ namespace FM
 		uint32	pg_count_ = 0;	// Phase 現在値
 		uint32	pg_diff_ = 0;	// Phase 差分値
 		int32	pg_diff_lfo_ = 0;	// Phase 差分値 >> x
+
+		// [FmGenEngine] 追加。OPM 系 (typeM) の音程 (opmpitch.h を参照)
+		uint32	PGDiffM(int pm);
+		int		pitch_ = 0;		// KC・KF
+		int		dt1_ = 0;		// DT1 の量
+		int		pm_ = 0;		// pg_diff_pm_ を計算したときの LFO の揺れ
+		uint32	pg_diff_pm_ = 0;	// 揺れを足した Phase 差分値
 
 	//	Envelop Generator ---------------------------------------------------
 		enum	EGPhase { next, attack, decay, sustain, release, off };
@@ -212,6 +219,7 @@ namespace FM
 		void SetMS(uint ms);
 		void Mute(bool);
 		void Refresh();
+		void SetPMV();	// [FmGenEngine] 追加
 
 		void dbgStopPG() { for (int i=0; i<4; i++) op[i].dbgStopPG(); }
 		
@@ -224,12 +232,6 @@ namespace FM
 		int*	pms = 0;
 		int		algo_ = 0;
 		Chip*	chip_ = 0;
-
-		static void MakeTable();
-
-		static bool tablehasmade;
-		static int 	kftable[64];
-
 
 	public:
 		Operator op[4];

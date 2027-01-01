@@ -111,6 +111,7 @@ namespace FM
 		void	MixSub(int activech, ISample**);
 		void	MixSubL(int activech, ISample**);
 		void	LFO();
+		void	SetLFOFreq(uint freq);	// [FmGenEngine] 追加
 		uint	Noise();
 		
 		int		fmvolume = 0;
@@ -121,12 +122,9 @@ namespace FM
 
 		uint	pmd = 0;
 		uint	amd = 0;
-		uint	lfocount = 0;
-		uint	lfodcount = 0;
-
-		uint	lfo_count_ = 0;
+		// [FmGenEngine] LFO の位置。チップの 30 ビットのカウンタの 2^FM_RATIOBITS 倍
+		unsigned long long	lfo_count_ = 0;
 		uint	lfo_count_diff_ = 0;
-		uint	lfo_step_ = 0;
 		uint	lfo_count_prev_ = 0;
 
 		uint	lfowaveform = 0;

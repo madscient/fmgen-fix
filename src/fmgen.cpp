@@ -25,6 +25,7 @@
 #include "misc.h"
 #include "fmgen.h"
 #include "fmgeninl.h"
+#include "opmpitch.h"
 
 #define LOGNAME "fmgen"
 
@@ -167,7 +168,8 @@ namespace FM
 	};
 
 	// fixed equasion-based tables
-	int		pmtable[2][8][FM_LFOENTS];
+	// [FmGenEngine] pmtable は OPNA だけにした。OPM の揺れは opmpitch.h で計算する
+	int		pmtable[8][FM_LFOENTS];
 	uint	amtable[2][4][FM_LFOENTS];
 
 	static bool tablemade = false;
@@ -188,12 +190,9 @@ void MakeLFOTable()
 	
 	int i;
 
-	static const double pms[2][8] = 
-	{ 
-		{ 0, 1/360., 2/360., 3/360.,  4/360.,  6/360., 12/360.,  24/360., },	// OPNA
-//		{ 0, 1/240., 2/240., 4/240., 10/240., 20/240., 80/240., 140/240., },	// OPM
-		{ 0, 1/480., 2/480., 4/480., 10/480., 20/480., 80/480., 140/480., },	// OPM
-//		{ 0, 1/960., 2/960., 4/960., 10/960., 20/960., 80/960., 140/960., },	// OPM
+	static const double pms[8] =
+	{
+		0, 1/360., 2/360., 3/360.,  4/360.,  6/360., 12/360.,  24/360.,	// OPNA
 	};
 	//		 3		 6,      12      30       60       240      420		/ 720
 	//	1.000963
@@ -205,24 +204,17 @@ void MakeLFOTable()
 		{ 31, 2, 1, 0 }, //	OPM
 	};
 	
+	for (i=0; i<8; i++)
+	{
+		double pmb = pms[i];
+		for (int j=0; j<FM_LFOENTS; j++)
+		{
+			double w = 0.6 * pmb * sin(2 * j * 3.14159265358979323846 / FM_LFOENTS) + 1;
+			pmtable[i][j] = int(0x10000 * (w - 1));
+		}
+	}
 	for (int type = 0; type < 2; type++)
 	{
-		for (i=0; i<8; i++)
-		{
-			double pmb = pms[type][i];
-			for (int j=0; j<FM_LFOENTS; j++)
-			{
-				double v = pow(2.0, pmb * (2 * j - FM_LFOENTS+1) / (FM_LFOENTS-1));
-				double w = 0.6 * pmb * sin(2 * j * 3.14159265358979323846 / FM_LFOENTS) + 1;
-//				pmtable[type][i][j] = int(0x10000 * (v - 1));
-//				if (type == 0)
-					pmtable[type][i][j] = int(0x10000 * (w - 1));
-//				else
-//					pmtable[type][i][j] = int(0x10000 * (v - 1));
-
-//				printf("pmtable[%d][%d][%.2x] = %5d  %7.5f %7.5f\n", type, i, j, pmtable[type][i][j], v, w);
-			}
-		}
 		for (i=0; i<4; i++)
 		{
 			for (int j=0; j<FM_LFOENTS; j++)
@@ -365,10 +357,21 @@ void Operator::MakeTable()
 
 
 
-inline void FM::Operator::SetDPBN(uint dp, uint bn)
+//	[FmGenEngine] 追加。OPM 系の音程を設定
+inline void FM::Operator::SetPitch(int pitch)
 {
-	dp_ = dp, bn_ = bn; param_changed_ = true; 
+	pitch_ = pitch; param_changed_ = true;
 	PARAMCHANGE(1);
+}
+
+//	[FmGenEngine] 追加。OPM 系の Phase 差分値。pm は LFO の揺れ
+//	チップの位相は 2^20 で 1 周、MUL は 0.5 倍を表すために 2 倍で持ち、後で半分にする。
+//	その切り捨てまで合わせてから、fmgen の単位 (2^(20+PGBITS) で 1 周) に直す
+inline uint32 FM::Operator::PGDiffM(int pm)
+{
+	uint step = OPMPitch::Step(pitch_ + OPMPitch::DT2(detune2_) + pm) + dt1_;
+	step = step * (multiple_ ? multiple_ * 2 : 1) >> 1;
+	return step * (chip_->GetRatio() << (FM_PGBITS - FM_RATIOBITS));
 }
 
 
@@ -379,8 +382,18 @@ void Operator::Prepare()
 	{
 		param_changed_ = false;
 		//	PG Part
-		pg_diff_ = (dp_ + dttable[detune_ + bn_]) * chip_->GetMulValue(detune2_, multiple_);
-		pg_diff_lfo_ = pg_diff_ >> 11;
+		if (type_ == typeM)
+		{
+			bn_ = OPMPitch::KeyCode(pitch_ + OPMPitch::DT2(detune2_));
+			dt1_ = dttable[detune_ + bn_] / 2;
+			pg_diff_ = PGDiffM(0);
+			pg_diff_pm_ = PGDiffM(pm_);
+		}
+		else
+		{
+			pg_diff_ = (dp_ + dttable[detune_ + bn_]) * chip_->GetMulValue(detune2_, multiple_);
+			pg_diff_lfo_ = pg_diff_ >> 11;
+		}
 
 		// EG Part
 		key_scale_rate_ = bn_ >> (3-ks_);
@@ -608,7 +621,17 @@ inline uint32 FM::Operator::PGCalc()
 inline uint32 FM::Operator::PGCalcL()
 {
 	uint32 ret = pg_count_;
-	pg_count_ += pg_diff_ + ((pg_diff_lfo_ * chip_->GetPMV()) >> 5);// & -(1 << (2+IS2EC_SHIFT)));
+	if (type_ == typeM)
+	{
+		if (pm_ != chip_->GetPMV())
+		{
+			pm_ = chip_->GetPMV();
+			pg_diff_pm_ = PGDiffM(pm_);
+		}
+		pg_count_ += pg_diff_pm_;
+	}
+	else
+		pg_count_ += pg_diff_ + ((pg_diff_lfo_ * chip_->GetPMV()) >> 5);// & -(1 << (2+IS2EC_SHIFT)));
 	dbgpgout_ = ret;
 	return ret /* + pmv * pg_diff_;*/;
 }
@@ -699,27 +722,11 @@ inline FM::ISample FM::Operator::CalcFBL(uint fb)
 //	4-op Channel
 //
 const uint8 Channel4::fbtable[8] = { 31, 7, 6, 5, 4, 3, 2, 1 };
-int Channel4::kftable[64];
-
-bool Channel4::tablehasmade = false;
-
 
 Channel4::Channel4()
 {
-	if (!tablehasmade)
-		MakeTable();
-
 	SetAlgorithm(0);
-	pms = pmtable[0][0];
-}
-
-void Channel4::MakeTable()
-{
-	// 100/64 cent =  2^(i*100/64*1200)
-	for (int i=0; i<64; i++)
-	{
-		kftable[i] = int(0x10000 * pow(2., i / 768.) );
-	}
+	pms = pmtable[0];
 }
 
 // リセット
@@ -739,7 +746,7 @@ int Channel4::Prepare()
 	op[2].Prepare();
 	op[3].Prepare();
 	
-	pms = pmtable[op[0].type_][op[0].ms_ & 7];
+	pms = pmtable[op[0].ms_ & 7];
 	int key = (op[0].IsOn() | op[1].IsOn() | op[2].IsOn() | op[3].IsOn()) ? 1 : 0;
 	int lfo = op[0].ms_ & (op[0].amon_ | op[1].amon_ | op[2].amon_ | op[3].amon_ ? 0x37 : 7) ? 2 : 0;
 	return key | lfo;
@@ -755,29 +762,20 @@ void Channel4::SetFNum(uint f)
 //	KC/KF を設定
 void Channel4::SetKCKF(uint kc, uint kf)
 {
-	const static uint kctable[16] = 
-	{ 
-		5197, 5506, 5833, 6180, 6180, 6547, 6937, 7349, 
-		7349, 7786, 8249, 8740, 8740, 9259, 9810, 10394, 
-	};
+	// [FmGenEngine] 音程の計算を opmpitch.h に移した
+	int pitch = OPMPitch::FromKC(kc, kf);
+	for (int i=0; i<4; i++)
+		op[i].SetPitch(pitch);
+}
 
-	int oct = 19 - ((kc >> 4) & 7);
-
-//printf("%p", this);
-	uint kcv = kctable[kc & 0x0f];
-	kcv = (kcv + 2) / 4 * 4;
-//printf(" %.4x", kcv);
-	uint dp = kcv * kftable[kf & 0x3f];
-//printf(" %.4x %.4x %.8x", kcv, kftable[kf & 0x3f], dp >> oct);
-	dp >>= 16 + 3;
-	dp <<= 16 + 3;
-	dp >>= oct;	
-	uint bn = (kc >> 2) & 31;
-	op[0].SetDPBN(dp, bn);
-	op[1].SetDPBN(dp, bn);
-	op[2].SetDPBN(dp, bn);
-	op[3].SetDPBN(dp, bn);
-//printf(" %.8x\n", dp);
+//	[FmGenEngine] 追加。LFO の値から、このチャンネルの揺れを決める
+//	typeM では、PML は符号付き 8 ビットの値で、揺れは KF の単位
+inline void Channel4::SetPMV()
+{
+	if (op[0].type_ == typeM)
+		chip_->SetPMV(OPMPitch::PM(int8(chip_->GetPML()), op[0].ms_ & 7));
+	else
+		chip_->SetPMV(pms[chip_->GetPML()]);
 }
 
 //	キー制御
@@ -872,7 +870,7 @@ ISample Channel4::Calc()
 //  合成
 ISample Channel4::CalcL()
 {
-	chip_->SetPMV(pms[chip_->GetPML()]);
+	SetPMV();
 
 	int r;
 	switch (algo_)
@@ -945,7 +943,7 @@ ISample Channel4::CalcN(uint noise)
 //  合成
 ISample Channel4::CalcLN(uint noise)
 {
-	chip_->SetPMV(pms[chip_->GetPML()]);
+	SetPMV();
 	buf[1] = buf[2] = buf[3] = 0;
 
 	buf[0] = op[0].out_; op[0].CalcFBL(fb); 

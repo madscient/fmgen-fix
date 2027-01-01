@@ -240,18 +240,18 @@ void verbose(const char* fmt, ...)
 // ---------------------------------------------------------------------------
 void pitch()
 {
-    // KC 20h から。それより低い音は、ymfm (チップと同じ) の位相の増分が粗く、差に丸めが出る
     double worst[4] = {};
     Pair p;
     p.w(0x98, 31);
     for (int dt2 = 0; dt2 < 4; dt2++)
     {
-        for (int kc = 0x20; kc < 0x5f; kc++)
+        for (int kc = 0; kc < 0x80; kc++)
         {
-            if ((kc & 3) == 3)
-                continue;
-            for (int k : { 0, 21, 63 }) for (int dt1 = 0; dt1 < 8; dt1++) for (int mul : { 0, 1, 5 })
+            for (int k = 0; k < 64; k++) for (int dt1 = 0; dt1 < 8; dt1++) for (int mul : { 0, 1, 5 })
             {
+                // KF の全部を見るのは DT1 0 のときだけ
+                if (dt1 && k != 0 && k != 21 && k != 63)
+                    continue;
                 p.w(0x28, kc); p.kf(0, k); p.w(0x58, dt1 << 4 | mul); p.w(0xd8, dt2 << 6);
                 p.on();
                 p.step();
@@ -265,8 +265,8 @@ void pitch()
             }
         }
     }
-    judge("M17", "音程 (DT2 0、DT1 と KF と MUL を含む)", worst[0], 1.5, "セント");
-    judge("M3", "音程 (DT2 1〜3)", std::max({ worst[1], worst[2], worst[3] }), 1.5, "セント",
+    judge("M17", "音程 (DT2 0、DT1 と KF と MUL を含む)", worst[0], 0.01, "セント");
+    judge("M3", "音程 (DT2 1〜3)", std::max({ worst[1], worst[2], worst[3] }), 0.01, "セント",
           "DT2 1・2・3: %.2f・%.2f・%.2f", worst[1], worst[2], worst[3]);
 }
 
@@ -406,7 +406,7 @@ void lfo()
         verbose("     LFRQ %02X: 周期 %.1f / %.1f 標本\n", lf, period[0], period[1]);
         rate = std::max(rate, std::fabs(period[0] / period[1] - 1) * 100);
     }
-    judge("-", "LFO の周期", rate, 0.5, "%");
+    judge("-", "LFO の周期", rate, 0.01, "%");
 
     // 1 周期の間の、揺れの形。LFO はテストレジスタで頭にそろえる
     const int test = gChip == ChipType::OPM ? 0x01 : 0x09;
@@ -446,11 +446,49 @@ void lfo()
             verbose("     W%d 深さ %3d PMS 7:%s\n", wf, depth, line.c_str());
         pm[wf] = std::max(pm[wf], worstPm);
     }
-    // PM の許容は、LFO の値の置き方が 1 段 (PMS 7 で約 6 セント) ずれる分
-    judge("M1", "PM の形と深さ (のこぎり波)", pm[0], 8, "セント");
-    judge("M1", "PM の形と深さ (矩形波)", pm[1], 8, "セント");
-    judge("M1", "PM の形と深さ (三角波)", pm[2], 8, "セント");
-    judge("-", "AM の形と深さ", am, 2, "dB");
+    judge("M1", "PM の形と深さ (のこぎり波)", pm[0], 0.01, "セント");
+    judge("M1", "PM の形と深さ (矩形波)", pm[1], 0.01, "セント");
+    judge("M1", "PM の形と深さ (三角波)", pm[2], 0.01, "セント");
+    judge("-", "AM の形と深さ", am, 0.01, "dB");
+
+    // 音域の端での頭打ち。矩形波で、上と下に最大まで揺らす
+    double edge = 0;
+    for (int kc : { 0x00, 0x04, 0x0e, 0x6e, 0x7e, 0x7f }) for (int dt2 : { 0, 3 })
+    {
+        Pair p;
+        p.voice(31, 0, 0, 15, 0, kc, dt2 << 6);
+        p.kf(0, 63);
+        p.w(0x18, 0xe0); p.w(0x1b, 1); p.w(0x19, 0xff); p.w(0x38, 0x70);
+        p.on(); p.run(4);
+        for (int i = 0; i < 16; i++)
+        {
+            const double a = p.d->phase(), b = p.r->phase();
+            p.step();
+            edge = std::max(edge, std::fabs(cents(cycles(*p.d, a), cycles(*p.r, b))));
+            p.run(511);
+        }
+    }
+    judge("M1", "PM の、音域の端での頭打ち", edge, 0.01, "セント");
+
+    // LFO を止めるビット (テストレジスタの bit1) を立てたままの、AM の掛かり方
+    double hold = 0;
+    for (int wf : { 0, 1, 2 })
+    {
+        Pair p;
+        p.voice(31, 0x80, 0, 15, 0, 0x4a);
+        p.w(0x18, 0xe0); p.w(0x1b, wf); p.w(0x19, 0x7f); p.w(0x38, 0x01);
+        p.on(); p.run(1000);
+        p.w(test, 2); p.run(100);
+        double e[2] = {};
+        for (int i = 0; i < 4000; i++)
+        {
+            p.step();
+            e[0] += double(p.d->out) * p.d->out;
+            e[1] += double(p.r->out) * p.r->out;
+        }
+        hold = std::max(hold, std::fabs(10 * std::log10(e[0] / e[1])));
+    }
+    judge("M18", "LFO を止めている間の AM", hold, 0.1, "dB");
 }
 
 void noise()

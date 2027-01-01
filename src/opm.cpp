@@ -22,7 +22,6 @@ int OPM::pmtable[4][OPM_LFOENTS];
 //
 OPM::OPM()
 {
-	lfo_count_ = 0;
 	lfo_count_prev_ = ~0;
 	BuildLFOTable();
 	for (int i=0; i<8; i++)
@@ -102,11 +101,14 @@ void OPM::RebuildTimeTable()
 //	FM::MakeTimeTable(rateratio);
 	chip.SetRatio(rateratio);
 
-//	lfo_diff_ = 
+	SetLFOFreq(lfofreq);
+}
 
-
-//	lfodcount = (16 + (lfofreq & 15)) << (lfofreq >> 4);
-//	lfodcount = lfodcount * rateratio >> FM_RATIOBITS;
+//	[FmGenEngine] 追加。LFO の速さの設定
+void OPM::SetLFOFreq(uint freq)
+{
+	lfofreq = freq;
+	lfo_count_diff_ = ((16 + (freq & 15)) << (freq >> 4)) * rateratio;
 }
 
 // ---------------------------------------------------------------------------
@@ -207,14 +209,7 @@ void OPM::SetReg(uint addr, uint data)
 		break;
 	
 	case 0x18:					// LFRQ(lfo freq)
-		lfofreq = data;
-
-		assert(16-4-FM_RATIOBITS >= 0);
-		lfo_count_diff_ = 
-			rateratio 
-			* ((16 + (lfofreq & 15)) << (16 - 4 - FM_RATIOBITS)) 
-			/ (1 << (15 - (lfofreq >> 4)));
-		
+		SetLFOFreq(data);
 		break;
 		
 	case 0x19:					// PMD/AMD
@@ -342,9 +337,9 @@ void OPM::BuildLFOTable()
 				break;
 
 			case 2:
-				p = (c + 0x80) & 0x1ff;
-				p = p < 0x100 ? p - 0x80 : 0x17f - p;
-				a = c < 0x100 ? 0xff - c : c - 0x100;
+				// [FmGenEngine] 端の値をチップに合わせた
+				a = c < 0x100 ? 0xfe - (c & ~1) : (c & ~1) - 0x100;
+				p = int8(c & 0x80 ? a : ~a);
 				break;
 
 			case 3:
@@ -356,7 +351,7 @@ void OPM::BuildLFOTable()
 			}
 
 			amtable[type][c] = a;
-			pmtable[type][c] = -p-1;
+			pmtable[type][c] = p;	// [FmGenEngine] 符号付きの値のまま持つ
 //			printf("%d ", p);
 		}
 	}
@@ -364,33 +359,26 @@ void OPM::BuildLFOTable()
 
 // ---------------------------------------------------------------------------
 
+//	[FmGenEngine] 1 サンプルごとに進めるようにした。元は 8 サンプルごと
 inline void OPM::LFO()
 {
+	lfo_count_ += lfo_count_diff_;
+	uint pos = uint(lfo_count_ >> (22 + FM_RATIOBITS)) & 0xff;	// 256 で 1 周
 	if (lfowaveform != 3)
 	{
-//		if ((lfo_count_ ^ lfo_count_prev_) & ~((1 << 15) - 1))
-		{
-			int c = (lfo_count_ >> 15) & 0x1fe;
-//	fprintf(stderr, "%.8x %.2x\n", lfo_count_, c);
-			chip.SetPML(pmtable[lfowaveform][c] * pmd / 128 + 0x80);
-			chip.SetAML(amtable[lfowaveform][c] * amd / 128);
-		}
+		chip.SetPML((pmtable[lfowaveform][pos * 2] * int(pmd)) >> 7);
+		chip.SetAML(amtable[lfowaveform][pos * 2] * amd / 128);
 	}
 	else
 	{
-		if ((lfo_count_ ^ lfo_count_prev_) & ~((1 << 17) - 1))
+		if (pos / 2 != lfo_count_prev_ / 2)
 		{
 			int c = (rand() / 17) & 0xff;
-			chip.SetPML((c - 0x80) * pmd / 128 + 0x80);
+			chip.SetPML(((c - 0x80) * int(pmd)) >> 7);
 			chip.SetAML(c * amd / 128);
 		}
 	}
-	lfo_count_prev_ = lfo_count_;
-	lfo_step_++;
-	if ((lfo_step_ & 7) == 0)
-	{
-		lfo_count_ += lfo_count_diff_;
-	}
+	lfo_count_prev_ = pos;
 }
 
 inline uint OPM::Noise()
