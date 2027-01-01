@@ -3,9 +3,10 @@
 // 使い方: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>] [--only <組>] [-v]
 //   --dut を省くと fmgen。ymfm:<チップ> を渡すと、比べられる側も ymfm にする
 //   (同じチップなら違いは 0、別のチップなら違う項目だけが NG になる。判定の点検に使う)
-//   --only <組> で、その組だけを走らせる。組は pitch、eg、lfo、noise、level、csm、test、timer、ramp、nuked
-//   nuked の組は Nuked-OPM と比べる。ymfm はオペレータの間の遅れを持たないので、変調した音の
-//   波形の相手にならない。--dut に ymfm を渡したときは、--only nuked のときだけ走る
+//   --only <組> で、その組だけを走らせる。組は pitch、eg、lfo、noise、level、csm、test、timer、ramp、
+//   nuked、trace、song
+//   後ろの 3 つは Nuked-OPM と比べる。ymfm はオペレータの間の遅れや、エンベロープと LFO の細かい動きを
+//   省いているので、波形の相手にならない。--dut に ymfm を渡したときは、--only で選んだときだけ走る
 //   -v で、項目ごとの値を全部出す
 //
 // どちらもチップ本来のレート (1 標本 = 64 クロック) で動かす。項目の番号は doc/plan.md のもの。

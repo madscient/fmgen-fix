@@ -36,17 +36,19 @@ Release でビルドする。Debug では、fmgen と ymfm の `assert` がダ�
 ```sh
 test/build/Release/opm_cmp OPM          # 項目ごとに ok か NG。約 25 秒
 test/build/Release/opm_cmp OPM -v       # 値も全部出す
-test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise level csm test timer ramp nuked
+test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise level csm test timer ramp nuked trace song
 ```
 
 - チップ本来のレート (1 標本 = 64 クロック) で動かし、レート変換の影響を外して比べる
 - `M1` などの番号は `doc/plan.md` の項目
 - 正解は ymfm で、実チップではない。ymfm-fix は実チップの測定で直してあるが、測っていない項目もある
-- `nuked` の組だけは、Nuked-OPM が正解。ymfm はオペレータの間の遅れと左右の区切りを持たないので、変調した音や
-  重ねた音の波形の相手にならない。LFO の値の置き方も違うので、ymfm との比べでは、その分を許している
+- `nuked`・`trace`・`song` の組は、Nuked-OPM が正解。`trace` はエンベロープの動き、`song` は全部の機能を混ぜた乱数の曲で、左右とも
+  1 サンプルずつ比べる。ymfm はオペレータの間の遅れと左右の区切りを持たず、LFO とエンベロープの細かい動きも実チップと違うので、
+  ymfm との比べでは、その分を許している
+- Nuked-OPM も、M1 の鍵が 1 サンプル遅れることだけは実チップと違う。試験の中で遅らせて使う
 - 終了コードは、違いが無ければ 0、あれば 1、使い方の誤りと、fmgen にまだ無いチップは 2
 
-道具そのものを変えたら、ymfm 自身を入れて違いが 0 になることを確かめる (`nuked` の組は走らない)：
+道具そのものを変えたら、ymfm 自身を入れて違いが 0 になることを確かめる (Nuked-OPM と比べる組は走らない)：
 
 ```sh
 test/build/Release/opm_cmp OPM --dut ymfm:OPM
@@ -62,25 +64,27 @@ test/build/Release/opm_cmp OPP --dut ymfm:OPM
 
 fmgen にチップを足したら、`makeFmgen` に載せる口を足す。
 
-OPZ では、`pitch`・`timer`・`ramp`・`test` の組だけを使う。エンベロープは、ymfm が 10 ビット、チップが 12 ビットなので合わない。
+OPZ では、`pitch`・`timer`・`ramp`・`test` の組だけが走る。エンベロープと LFO は、ymfm の OPZ が実チップと違う。
 
 ## opz_cmp
 
 ```sh
 test/build/Release/opz_cmp              # 約 80 秒
-test/build/Release/opz_cmp --only song  # 組を選ぶ：wave alg pitch env slow song。組ごとに並べて走らせると約 25 秒
+test/build/Release/opz_cmp --only song  # 組を選ぶ：wave alg pitch env slow song lfo rate key。組ごとに並べて走らせると約 30 秒
 ```
 
 - YM2414-LLE は、ダイショットから起こした模型。32 個のオペレータの 16 ビットの出力と、左右の DAC の出力を、1 サンプルずつ
   全部比べる
 - 模型への書き込みは 1 件に 4 サンプルかかり、効く時刻がレジスタによって違う。鳴っている間に鍵のほかを書き換えると、その差が
   位相と減衰に残って、違いに見える
-- 模型が実チップと違うと分かっている所 (`08h` の bit4・bit5、TL の動きの止まり方) は、ファイルの冒頭に書いた
+- 模型が実チップと違うと分かっている所 (`08h` の bit4・bit5、TL の動きの止まり方、`38h` の bit2、左右の和の頭打ち) は、試験の中で
+  実チップに合わせている。根拠は `doc/plan.md` の「実チップで測ったこと」
+- `rate` と `key` は模型を使わない。合成のレートの端数の扱いと、同じ時刻に離して鳴らしたときの動きを見る
 
 ## out_hash
 
 ```sh
-test/build/Release/out_hash --check test/out_hash.txt   # 基準と比べる。約 7 秒
+test/build/Release/out_hash --check test/out_hash.txt   # 基準と比べる。約 16 秒
 test/build/Release/out_hash --write test/out_hash.txt   # 基準を書き直す
 ```
 
