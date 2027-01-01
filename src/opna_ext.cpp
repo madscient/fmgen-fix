@@ -209,8 +209,6 @@ void OPN2::SetReg(uint addr, uint data)
 
 void OPN2::Mix(Sample* buffer, int nsamples)
 {
-#define OPN2_IStoSample(s) ((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
-
     // F-Number セット (CSM 効果音モード対応)
     for (int i = 0; i < 6; i++) {
         if (i == 2 && (regtc & 0xc0)) {
@@ -222,6 +220,18 @@ void OPN2::Mix(Sample* buffer, int nsamples)
             ch[i].SetFNum(fnum[i]);
         }
     }
+
+    // CSM の鍵が変わる所で区切る
+    for (int n; nsamples > 0; buffer += n * 2, nsamples -= n) {
+        n = BeginFMBlock(nsamples);
+        MixBlock(buffer, n);
+        EndBlock(n);
+    }
+}
+
+void OPN2::MixBlock(Sample* buffer, int nsamples)
+{
+#define OPN2_IStoSample(s) ((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
 
     // アクティブチャンネル判定 (DAC 有効時は ch[5]=CH6 を FM として使わない)
     int act = 0;

@@ -80,7 +80,7 @@ void OPM::Reset()
 	Timer::Reset();
 	
 	status = 0;
-	noise = 12345;
+	noise = 1;
 	noisecount = 0;
 	
 	for (i=0; i<8; i++)
@@ -96,7 +96,7 @@ void OPM::RebuildTimeTable()
 
 	assert(fmclock < (0x80000000 >> FM_RATIOBITS));
 	rateratio = ((fmclock << FM_RATIOBITS) + rate/2) / rate;
-	SetTimerBase(fmclock);
+	SetTimerBase(fmclock, rateratio, 1 << FM_RATIOBITS);
 	
 //	FM::MakeTimeTable(rateratio);
 	chip.SetRatio(rateratio);
@@ -109,21 +109,6 @@ void OPM::SetLFOFreq(uint freq)
 {
 	lfofreq = freq;
 	lfo_count_diff_ = ((16 + (freq & 15)) << (freq >> 4)) * rateratio;
-}
-
-// ---------------------------------------------------------------------------
-//	タイマー A 発生時イベント (CSM)
-//
-void OPM::TimerA()
-{
-	if (regtc & 0x80)
-	{
-		for (int i=0; i<8; i++)
-		{
-			ch[i].KeyControl(0);
-			ch[i].KeyControl(0xf);
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -174,26 +159,18 @@ void OPM::SetReg(uint addr, uint data)
 	int c = addr & 7;
 	switch (addr & 0xff)
 	{
-	case 0x01:					// TEST (lfo restart)
+	case 0x01:					// TEST (lfo restart, phase reset)
 		if (data & 2)
 		{
 			lfo_count_ = 0; 
 			lfo_count_prev_ = ~0;
 		}
 		reg01 = data;
+		chip.SetPGHold((data & 8) != 0);	// [FmGenEngine] 追加
 		break;
 		
 	case 0x08:					// KEYON
-		if (!(regtc & 0x80))
-			ch[data & 7].KeyControl(data >> 3);
-		else
-		{
-			c = data & 7;
-			if (!(data & 0x08)) ch[c].op[0].KeyOff();
-			if (!(data & 0x10)) ch[c].op[1].KeyOff();
-			if (!(data & 0x20)) ch[c].op[2].KeyOff();
-			if (!(data & 0x40)) ch[c].op[3].KeyOff();
-		}
+		ch[data & 7].KeyControl(data >> 3);
 		break;
 		
 	case 0x10: case 0x11:		// CLKA1, CLKA2
@@ -250,7 +227,6 @@ void OPM::SetReg(uint addr, uint data)
 	
 	case 0x0f:			// NE/NFRQ (noise)
 		noisedelta = data;
-		noisecount = 0;
 		break;
 		
 	default:
@@ -284,7 +260,8 @@ void OPM::SetParameter(uint addr, uint data)
 		break;
 		
 	case 3: // 60-7F TL
-		op->SetTL(data & 0x7f, (regtc & 0x80) != 0);
+		// [FmGenEngine] CSM の間も、すぐに反映する
+		op->SetTL(data & 0x7f, false);
 		break;
 		
 	case 4: // 80-9F KS/AR
@@ -319,7 +296,6 @@ void OPM::BuildLFOTable()
 
 	for (int type=0; type<4; type++)
 	{
-		int r = 0;
 		for (int c=0; c<OPM_LFOENTS; c++)
 		{
 			int a, p;
@@ -342,11 +318,8 @@ void OPM::BuildLFOTable()
 				p = int8(c & 0x80 ? a : ~a);
 				break;
 
-			case 3:
-				if (!(c & 3))
-					r = (rand() / 17) & 0xff;
-				a = r;
-				p = r - 0x80;
+			default:	// [FmGenEngine] ノイズは LFO で作る
+				a = p = 0;
 				break;
 			}
 
@@ -362,8 +335,17 @@ void OPM::BuildLFOTable()
 //	[FmGenEngine] 1 サンプルごとに進めるようにした。元は 8 サンプルごと
 inline void OPM::LFO()
 {
-	lfo_count_ += lfo_count_diff_;
+	// テストレジスタの bit1 が立っている間は、頭の値のまま止まる
+	if (reg01 & 2)
+		lfo_count_ = 0;
+	else
+		lfo_count_ += lfo_count_diff_;
 	uint pos = uint(lfo_count_ >> (22 + FM_RATIOBITS)) & 0xff;	// 256 で 1 周
+	if (pos != lfo_count_prev_)
+		lfo_noise_ = lfo_noise_next_;
+	lfo_noise_next_ = (noise >> 17) & 0xff;
+	lfo_count_prev_ = pos;
+
 	if (lfowaveform != 3)
 	{
 		chip.SetPML((pmtable[lfowaveform][pos * 2] * int(pmd)) >> 7);
@@ -371,31 +353,26 @@ inline void OPM::LFO()
 	}
 	else
 	{
-		if (pos / 2 != lfo_count_prev_ / 2)
-		{
-			int c = (rand() / 17) & 0xff;
-			chip.SetPML(((c - 0x80) * int(pmd)) >> 7);
-			chip.SetAML(c * amd / 128);
-		}
+		chip.SetPML((int8(lfo_noise_) * int(pmd)) >> 7);
+		chip.SetAML(lfo_noise_ * amd / 128);
 	}
-	lfo_count_prev_ = pos;
 }
 
-inline uint OPM::Noise()
+//	[FmGenEngine] 17 ビットの乱数器を、チップの 1 サンプルに 2 回ずつ、いつも進める。
+//	NFRQ は、音に使う値を取り直す間隔
+inline void OPM::ClockNoise(uint ticks)
 {
-	noisecount += 2 * rateratio;
-	if (noisecount >= (32 << FM_RATIOBITS))
+	uint period = 32 - (noisedelta & 0x1f);
+	for (uint n = ticks * 2; n > 0; n--)
 	{
-		int n = 32 - (noisedelta & 0x1f);
-		if (n == 1)
-			n = 2;
-
-		noisecount = noisecount - (n << FM_RATIOBITS);
-		if ((noisedelta & 0x1f) == 0x1f) 
-			noisecount -= FM_RATIOBITS;
-		noise = (noise >> 1) ^ (noise & 1 ? 0x8408 : 0);
+		noise <<= 1;
+		noise |= ((noise >> 17) ^ (noise >> 14) ^ 1) & 1;
+		if (++noisecount >= period)
+		{
+			noisecount = 0;
+			noisestate = (noise >> 17) & 1;
+		}
 	}
-	return noise;
 }
 
 // ---------------------------------------------------------------------------
@@ -413,7 +390,7 @@ inline void OPM::MixSub(int activech, ISample** idest)
 	if (activech & 0x0001)
 	{
 		if (noisedelta & 0x80)
-			*idest[7] += ch[7].CalcN(Noise());
+			*idest[7] += ch[7].CalcN(noisestate ^ 1);
 		else
 			*idest[7] += ch[7].Calc();
 	}
@@ -431,7 +408,7 @@ inline void OPM::MixSubL(int activech, ISample** idest)
 	if (activech & 0x0001)
 	{
 		if (noisedelta & 0x80)
-			*idest[7] += ch[7].CalcLN(Noise());
+			*idest[7] += ch[7].CalcLN(noisestate ^ 1);
 		else
 			*idest[7] += ch[7].CalcL();
 	}
@@ -443,6 +420,25 @@ inline void OPM::MixSubL(int activech, ISample** idest)
 //
 void OPM::Mix(Sample* buffer, int nsamples)
 {
+	// [FmGenEngine] CSM の鍵が変わる所で区切る
+	while (nsamples > 0)
+	{
+		bool held = IsCSMKey();
+		int n = BeginBlock(nsamples);
+		if (held || IsCSMKey())
+		{
+			for (int i=0; i<8; i++)
+				ch[i].SetCSMKey(IsCSMKey(), false);
+		}
+		MixBlock(buffer, n);
+		EndBlock(n);
+		buffer += n * 2;
+		nsamples -= n;
+	}
+}
+
+void OPM::MixBlock(Sample* buffer, int nsamples)
+{
 #define IStoSample(s)	((Limit(s, 0xffff, -0x10000) * fmvolume) >> 14)
 //#define IStoSample(s)	((s * fmvolume) >> 14)
 	
@@ -453,10 +449,6 @@ void OPM::Mix(Sample* buffer, int nsamples)
 
 	if (activech & 0x5555)
 	{
-		// LFO 波形初期化ビット = 1 ならば LFO はかからない?
-		if (reg01 & 0x02)
-			activech &= 0x5555;
-
 		// Mix
 		ISample ibuf[8];
 		ISample* idest[8];
@@ -474,10 +466,12 @@ void OPM::Mix(Sample* buffer, int nsamples)
 		{
 			ibuf[1] = ibuf[2] = ibuf[3] = 0;
 			chip.Clock();
+			ClockNoise(chip.GetTicks());
+			LFO();
 			if (activech & 0xaaaa)
-				LFO(), MixSubL(activech, idest);
+				MixSubL(activech, idest);
 			else
-				LFO(), MixSub(activech, idest);
+				MixSub(activech, idest);
 
 			StoreSample(dest[0], IStoSample(ibuf[1] + ibuf[3]));
 			StoreSample(dest[1], IStoSample(ibuf[2] + ibuf[3]));
@@ -485,8 +479,8 @@ void OPM::Mix(Sample* buffer, int nsamples)
 	}
 	else
 	{
-		// [FmGenEngine] 追加。鳴っていない間も、EG の時計と LFO は進む
-		chip.Skip(nsamples);
+		// [FmGenEngine] 追加。鳴っていない間も、EG の時計と LFO とノイズは進む
+		ClockNoise(chip.Skip(nsamples));
 		lfo_count_ += (unsigned long long)lfo_count_diff_ * nsamples;
 	}
 #undef IStoSample

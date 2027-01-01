@@ -106,13 +106,14 @@ namespace FM
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
 		void	SetParameter(uint addr, uint data);
-		void	TimerA();
+		bool	IsCSM() { return (regtc & 0x80) != 0; }
+		void	MixBlock(Sample* buffer, int nsamples);	// [FmGenEngine] 追加
 		void	RebuildTimeTable();
 		void	MixSub(int activech, ISample**);
 		void	MixSubL(int activech, ISample**);
 		void	LFO();
 		void	SetLFOFreq(uint freq);	// [FmGenEngine] 追加
-		uint	Noise();
+		void	ClockNoise(uint ticks);	// [FmGenEngine] Noise を置き換え
 		
 		int		fmvolume = 0;
 
@@ -129,9 +130,13 @@ namespace FM
 
 		uint	lfowaveform = 0;
 		uint	rateratio = 0;
-		uint	noise = 0;
-		int32	noisecount = 0;
+		// [FmGenEngine] ノイズ。音と LFO の両方が同じ乱数器から取る
+		uint	noise = 1;
+		uint	noisecount = 0;
+		uint	noisestate = 0;
 		uint32	noisedelta = 0;
+		uint	lfo_noise_ = 0;			// LFO のノイズ波形の今の値
+		uint	lfo_noise_next_ = 0;	// 次に LFO が進んだときの値
 		
 		bool	interpolation = false;
 		uint8	lfofreq = 0;

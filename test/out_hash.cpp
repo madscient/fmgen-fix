@@ -73,6 +73,7 @@ public:
     virtual void write(int addr, int data) = 0;
     virtual void mix(int32_t* buf, int n) = 0;
     virtual void count(int us) = 0;
+    virtual void useCount() {}      // タイマーを、合成の中でなく count で進める
 };
 
 template<class Chip>
@@ -87,7 +88,9 @@ public:
         for (uint8& b : m_mem)
             b = uint8(r.next() >> 11);
         init(m_chip, m_mem);
+        m_chip.SetTimerInMix(true);
     }
+    void useCount() override { m_chip.SetTimerInMix(false); }
     void write(int addr, int data) override { m_chip.SetReg(addr, data); }
     void mix(int32_t* buf, int n) override { m_chip.Mix(buf, n); }
     void count(int us) override { m_chip.Count(us); }
@@ -196,10 +199,11 @@ void addOpm(std::vector<Section>& out)
         [](Rng& r) { return Write(0x38 + r.below(8), r.below(128)); } }) });
     out.push_back({ "OPM", "noise", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0x0f, 0x80 | r.below(32)); } }) });
-    out.push_back({ "OPM", "csm", clock / 64, make, setup, with({
-        [](Rng& r) { return Write(0x10, 0xc0 + r.below(64)); },
-        [](Rng& r) { return Write(0x11, r.below(4)); },
-        [](Rng& r) { return Write(0x14, one(r, { 0x81, 0x85, 0x95, 0x01, 0x00 })); } }) });
+    for (const char* name : { "csm", "csm-count" })
+        out.push_back({ "OPM", name, clock / 64, make, setup, with({
+            [](Rng& r) { return Write(0x10, 0xc0 + r.below(64)); },
+            [](Rng& r) { return Write(0x11, r.below(4)); },
+            [](Rng& r) { return Write(0x14, one(r, { 0x81, 0x85, 0x95, 0x01, 0x00 })); } }) });
     out.push_back({ "OPM", "test", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0x01, one(r, { 0, 0, 2, 8 })); },
         [](Rng& r) { return Write(0x19, r.below(256)); },
@@ -390,6 +394,8 @@ Result render(const Section& s, int rate)
 {
     srand(1);           // fmgen の OPM は LFO のノイズに rand() を使う
     std::unique_ptr<Device> d = s.make(rate);
+    if (std::string(s.name) == "csm-count")
+        d->useCount();
     for (const Write& w : s.setup)
         d->write(w.first, w.second);
     uint64_t h = 1469598103934665603ull;

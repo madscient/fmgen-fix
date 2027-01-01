@@ -31,6 +31,7 @@ ymfm のコードはこのリポジトリに入れない。
 ```sh
 test/build/Release/opm_cmp OPM          # 項目ごとに ok か NG。約 10 秒
 test/build/Release/opm_cmp OPM -v       # 値も全部出す
+test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise wave level csm test
 ```
 
 - チップ本来のレート (1 標本 = 64 クロック) で動かし、レート変換の影響を外して比べる

@@ -204,7 +204,6 @@ FM::Operator::Operator()
 	ar_ = dr_ = sr_ = rr_ = key_scale_rate_ = 0;
 	ams_ = amtable[0][0];
 	mute_ = false;
-	keyon_ = false;
 	tl_out_ = false;
 	ssg_type_ = 0;
 
@@ -226,6 +225,8 @@ void FM::Operator::Reset()
 	tl_ = tl_latch_ = 127;
 	ShiftPhase(off);
 	ssg_phase_ = 0;
+	keys_ = 0;			// [FmGenEngine] 追加
+	eg_hold_ = false;
 
 	// PG part
 	pg_count_ = 0;
@@ -549,6 +550,8 @@ void FM::Operator::EGCalc(uint count)
 
 inline void FM::Operator::EGStep()
 {
+	if (eg_hold_)
+		return;
 	for (uint n = chip_->GetEGTicks(); n > 0; n--)
 		EGCalc(chip_->GetEGCount() - n + 1);
 }
@@ -558,6 +561,8 @@ inline void FM::Operator::EGStep()
 inline uint32 FM::Operator::PGCalc()
 {
 	uint32 ret = pg_count_;
+	if (chip_->GetPGHold())		// [FmGenEngine] 追加
+		pg_count_ = 0;
 	pg_count_ += pg_diff_;
 	dbgpgout_ = ret;
 	return ret;
@@ -566,6 +571,8 @@ inline uint32 FM::Operator::PGCalc()
 inline uint32 FM::Operator::PGCalcL()
 {
 	uint32 ret = pg_count_;
+	if (chip_->GetPGHold())		// [FmGenEngine] 追加
+		pg_count_ = 0;
 	if (type_ == typeM)
 	{
 		if (pm_ != chip_->GetPMV())
@@ -726,10 +733,15 @@ inline void Channel4::SetPMV()
 //	キー制御
 void Channel4::KeyControl(uint key)
 {
-	if (key & 0x1) op[0].KeyOn(); else op[0].KeyOff();
-	if (key & 0x2) op[1].KeyOn(); else op[1].KeyOff();
-	if (key & 0x4) op[2].KeyOn(); else op[2].KeyOff();
-	if (key & 0x8) op[3].KeyOn(); else op[3].KeyOff();
+	for (int i=0; i<4; i++)
+		op[i].SetKey(Operator::keyreg, (key & (1 << i)) != 0);
+}
+
+//	[FmGenEngine] 追加。CSM の鍵
+void Channel4::SetCSMKey(bool on, bool hold)
+{
+	for (int i=0; i<4; i++)
+		op[i].SetCSMKey(on, hold);
 }
 
 //	アルゴリズムを設定

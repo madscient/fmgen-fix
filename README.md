@@ -35,6 +35,13 @@ fmgen-fix/
 強制インクルードする (MSVC は `/FI types.h`、GCC / Clang は `-include types.h`)。
 ソースは UTF-8 なので、MSVC では `/utf-8` を付ける。C++11 以降でビルドする。
 
+実チップに近づけるには、次のように使う。
+
+- `Init` / `SetRate` に、チップ本来のサンプリングレート (OPM は clock / 64、OPN は clock / 72、OPNA・OPNB・OPN2 は
+  clock / 144) を渡し、出力のレートには呼ぶ側で変換する。出力のレートを渡しても動くが、音程が少しずれる。
+  SSG だけは `SetSSGRate` で出力のレートにできる
+- `Init` の後に `SetTimerInMix(true)` を呼ぶ。CSM のキーオンがサンプルの単位で合う
+
 ## 変更点
 
 fmgen 0.08 からの変更の一覧は [`doc/CHANGES.md`](./doc/CHANGES.md) にある。

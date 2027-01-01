@@ -23,23 +23,24 @@ void Timer::SetTimerControl(uint data)
 		ResetStatus(2);
 
 	if (tmp & 0x01)
+	{
 		timera_count = (data & 1) ? timera : 0;
+		// [FmGenEngine] 追加。始動でも、あふれと同じようにキーオンする。動いている間に
+		// CSM のビットだけを立てたときは、次のあふれまで待つ
+		if ((data & 1) && IsCSM())
+			csm_pending_ = true;
+	}
 	if (tmp & 0x02)
 		timerb_count = (data & 2) ? timerb : 0;
 }
-
-#if 1
 
 // ---------------------------------------------------------------------------
 //	タイマーA 周期設定
 //
 void Timer::SetTimerA(uint addr, uint data)
 {
-	uint tmp;
 	regta[addr & 1] = uint8(data);
-	tmp = (regta[0] << 2) + (regta[1] & 3);
-	timera = (1024-tmp) * timer_step;
-//	LOG2("Timer A = %d   %d us\n", tmp, timera >> 16);
+	timera = (1024 - ((regta[0] << 2) + (regta[1] & 3))) * timer_step;
 }
 
 // ---------------------------------------------------------------------------
@@ -47,46 +48,55 @@ void Timer::SetTimerA(uint addr, uint data)
 //
 void Timer::SetTimerB(uint data)
 {
-	timerb = (256-data) * timer_step;
-//	LOG2("Timer B = %d   %d us\n", data, timerb >> 12);
+	regtb = uint8(data);
+	timerb = (256 - data) * timer_step;
 }
 
 // ---------------------------------------------------------------------------
 //	タイマー時間処理
+//	[FmGenEngine] a と b は、タイマー A と B の単位で測った経過時間
 //
-bool Timer::Count(int32 us)
+bool Timer::Advance(long long a, long long b)
 {
 	bool event = false;
 
 	if (timera_count)
 	{
-		timera_count -= us << 16;
-		if (timera_count <= 0)
+		long long count = timera_count - a;
+		if (count <= 0)
 		{
 			event = true;
-			TimerA();
+			if (IsCSM())
+				csm_pending_ = true;
 
-			while (timera_count <= 0)
-				timera_count += timera;
-			
+			while (count <= 0)
+				count += timera;
+
 			if (regtc & 4)
 				SetStatus(1);
 		}
+		timera_count = int32(count);
 	}
 	if (timerb_count)
 	{
-		timerb_count -= us << 12;
-		if (timerb_count <= 0)
+		long long count = timerb_count - b;
+		if (count <= 0)
 		{
 			event = true;
-			while (timerb_count <= 0)
-				timerb_count += timerb;
-			
+			while (count <= 0)
+				count += timerb;
+
 			if (regtc & 8)
 				SetStatus(2);
 		}
+		timerb_count = int32(count);
 	}
 	return event;
+}
+
+bool Timer::Count(int32 us)
+{
+	return in_mix_ ? false : Advance((long long)us << 16, (long long)us << 12);
 }
 
 // ---------------------------------------------------------------------------
@@ -102,88 +112,51 @@ int32 Timer::GetNextEvent()
 // ---------------------------------------------------------------------------
 //	タイマー基準値設定
 //
-void Timer::SetTimerBase(uint clock)
+void Timer::SetTimerBase(uint clock, uint ratio, uint unit)
 {
-	timer_step = int32(1000000. * 65536 / clock);
+	clock_ = clock;
+	ratio_ = ratio;
+	unit_ = unit;
+	UpdateStep();
 }
 
-#else
-
-// ---------------------------------------------------------------------------
-//	タイマーA 周期設定
-//
-void Timer::SetTimerA(uint addr, uint data)
+//	[FmGenEngine] 追加。タイマー A の 1 カウントは 1 サンプル、B は 16 サンプル
+void Timer::UpdateStep()
 {
-	regta[addr & 1] = uint8(data);
-	timera = (1024 - ((regta[0] << 2) + (regta[1] & 3))) << 16;
+	timer_step = in_mix_ ? int32(unit_ * 16) : int32(1000000. * 65536 / clock_);
+}
+
+void Timer::SetTimerInMix(bool on)
+{
+	in_mix_ = on;
+	UpdateStep();
+	SetTimerA(0, regta[0]);
+	SetTimerB(regtb);
+	timera_count = regtc & 1 ? timera : 0;
+	timerb_count = regtc & 2 ? timerb : 0;
 }
 
 // ---------------------------------------------------------------------------
-//	タイマーB 周期設定
+//	[FmGenEngine] 追加。CSM の鍵が変わる所で、合成を区切る
 //
-void Timer::SetTimerB(uint data)
+int Timer::BeginBlock(int nsamples)
 {
-	timerb = (256-data) << (16 + 4);
-}
-
-// ---------------------------------------------------------------------------
-//	タイマー時間処理
-//
-bool Timer::Count(int32 us)
-{
-	bool event = false;
-
-	int tick = us * timer_step;
-
-	if (timera_count)
+	csm_key_ = csm_pending_;
+	csm_pending_ = false;
+	if (csm_key_)
+		return 1;
+	if (in_mix_ && timera_count && IsCSM())
 	{
-		timera_count -= tick;
-		if (timera_count <= 0)
-		{
-			event = true;
-			TimerA();
-
-			while (timera_count <= 0)
-				timera_count += timera;
-			
-			if (regtc & 4)
-				SetStatus(1);
-		}
+		int step = ratio_ * 16;
+		int left = (timera_count + step - 1) / step;
+		if (left < nsamples)
+			return left;
 	}
-	if (timerb_count)
-	{
-		timerb_count -= tick;
-		if (timerb_count <= 0)
-		{
-			event = true;
-			while (timerb_count <= 0)
-				timerb_count += timerb;
-			
-			if (regtc & 8)
-				SetStatus(2);
-		}
-	}
-	return event;
+	return nsamples;
 }
 
-// ---------------------------------------------------------------------------
-//	次にタイマーが発生するまでの時間を求める
-//
-int32 Timer::GetNextEvent()
+void Timer::EndBlock(int nsamples)
 {
-	uint32 ta = timera_count - 1;
-	uint32 tb = timerb_count - 1;
-	uint32 t = (ta < tb ? ta : tb) + 1;
-
-	return (t+timer_step-1) / timer_step;
+	if (in_mix_)
+		Advance((long long)ratio_ * 16 * nsamples, (long long)ratio_ * nsamples);
 }
-
-// ---------------------------------------------------------------------------
-//	タイマー基準値設定
-//
-void Timer::SetTimerBase(uint clock)
-{
-	timer_step = clock * 1024 / 15625;
-}
-
-#endif

@@ -59,8 +59,11 @@ namespace FM
 		ISample CalcFBL(uint fb);
 		ISample CalcN(uint noise);
 		void	Prepare();
-		void	KeyOn();
-		void	KeyOff();
+		// [FmGenEngine] 追加。鍵はレジスタと CSM の 2 つ。どちらかが入っていれば鳴る
+		enum { keyreg = 1, keycsm = 2 };
+		void	SetKey(uint key, bool on);
+		// hold: 鍵が入ったサンプルで EG を進めない
+		void	SetCSMKey(bool on, bool hold);
 		void	Reset();
 		void	ResetFB();
 		int		IsOn();
@@ -118,6 +121,8 @@ namespace FM
 	//	Envelop Generator ---------------------------------------------------
 		enum	EGPhase { next, attack, decay, sustain, release, off };
 		
+		void	KeyOn();
+		void	KeyOff();
 		void	EGCalc(uint count);
 		void	EGStep();
 		void	ShiftPhase(EGPhase nextphase);
@@ -157,7 +162,8 @@ namespace FM
 		uint	ks_ = 0;			// Keyscale      (0-3)
 		uint	ssg_type_ = 0;	// SSG-Type Envelop Control
 
-		bool	keyon_ = false;
+		uint8	keys_ = 0;
+		bool	eg_hold_ = false;
 		bool	amon_ = false;		// enable Amplitude Modulation
 		bool	param_changed_ = false;	// パラメータが更新された
 		bool	mute_ = false;
@@ -206,6 +212,7 @@ namespace FM
 		void SetAlgorithm(uint algo);
 		int Prepare();
 		void KeyControl(uint key);
+		void SetCSMKey(bool on, bool hold);	// [FmGenEngine] 追加
 		void Reset();
 		void SetMS(uint ms);
 		void Mute(bool);
@@ -243,11 +250,15 @@ namespace FM
 		uint	GetPML() { return pml_; }
 		int		GetPMV() { return pmv_; }
 		uint	GetRatio() { return ratio_; }
+		// [FmGenEngine] 追加。全スロットの位相を 0 に戻し続ける (テストレジスタ)
+		void	SetPGHold(bool hold) { pg_hold_ = hold; }
+		bool	GetPGHold() { return pg_hold_; }
 
 		// [FmGenEngine] 追加。EG の時計。チップに 1 つで、全スロットが同じ時計で動く。
 		// 合成する 1 サンプルごとに Clock を、合成を省くときは省いた数だけ Skip を呼ぶ
 		void	Clock();
-		void	Skip(uint nsamples);
+		uint	Skip(uint nsamples);	// 進んだチップのサンプルの数を返す
+		uint	GetTicks() { return ticks_; }	// Clock で進んだチップのサンプルの数
 		uint	GetEGTicks() { return eg_ticks_; }	// このサンプルで進んだ数
 		uint	GetEGCount() { return eg_count_; }	// 進んだ後の値
 
@@ -261,9 +272,12 @@ namespace FM
 		OpType	optype_ = typeN;
 		uint32	multable_[4][16] = {};
 
-		uint	eg_timer_ = 0;		// 次に進むまでに溜まった時間
+		uint	pos_ = 0;			// チップのサンプルの端数
+		uint	ticks_ = 0;
+		uint	eg_div_ = 0;		// 3 サンプルの中の位置
 		uint	eg_count_ = 0;
 		uint	eg_ticks_ = 0;
+		bool	pg_hold_ = false;
 	};
 }
 

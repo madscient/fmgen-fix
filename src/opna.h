@@ -100,7 +100,10 @@ namespace FM
 		void	SetParameter(Channel4* ch, uint addr, uint data);
 		void	SetPrescaler(uint p);
 		void	RebuildTimeTable();
-		
+		// [FmGenEngine] 追加。CSM は 27h の bit7-6 が 10 のときだけ
+		bool	IsCSM() { return (regtc & 0xc0) == 0x80; }
+		int		BeginFMBlock(int nsamples);
+
 		int		fmvolume = 0;
 		
 		uint	clock = 0;				// OPN クロック
@@ -114,7 +117,6 @@ namespace FM
 		static  uint32 lfotable[8];
 	
 	private:
-		void	TimerA();
 		uint8	prescale = 0;
 		
 	protected:
@@ -169,6 +171,7 @@ namespace FM
 	
 	protected:
 		void	FMMix(Sample* buffer, int nsamples);
+		void	FMMixBlock(Sample* buffer, int nsamples);	// [FmGenEngine] 追加
 		void 	Mix6(Sample* buffer, int nsamples, int activech);
 		
 		void	MixSubS(int activech, ISample**);
@@ -281,6 +284,7 @@ namespace FM
 		
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
+		void	MixBlock(Sample* fm, int nsamples);	// [FmGenEngine] 追加
 		
 		uint	fnum[3] = {};
 		uint	fnum3[3] = {};
@@ -445,6 +449,7 @@ namespace FM
 		
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
+		void	MixBlock(Sample* buffer, int nsamples);
 		
 		// FM 6ch 分の F-Number レジスタ
 		// fnum[0-2]=port0(CH1-3), fnum[3-5]=port1(CH4-6)

@@ -122,7 +122,7 @@ void OPNBase::SetPrescaler(uint p)
 		assert(fmclock < (0x80000000 >> FM_RATIOBITS));
 		uint ratio = ((fmclock << FM_RATIOBITS) + rate/2) / rate;
 
-		SetTimerBase(fmclock);
+		SetTimerBase(fmclock, ratio, 1 << FM_RATIOBITS);
 //		MakeTimeTable(ratio);
 		chip.SetRatio(ratio);
 		psg.SetClock(clock / table[p][1], ssgrate ? ssgrate : psgrate);	// [FmGenEngine] ssgrate を追加
@@ -153,14 +153,15 @@ void OPNBase::SetVolumeFM(int db)
 		fmvolume = 0;
 }
 
-//	タイマー時間処理
-void OPNBase::TimerA()
+//	[FmGenEngine] 追加。次の区間の長さを決め、CSM の鍵を動かす
+//	OPN 系では、CSM の鍵だけで鳴り始めたサンプルでは EG が進まない。AR が最大の音だけが鳴る
+int OPNBase::BeginFMBlock(int nsamples)
 {
-	if (regtc & 0x80)
-	{
-		csmch->KeyControl(0x00);
-		csmch->KeyControl(0x0f);
-	}
+	bool held = IsCSMKey();
+	int n = BeginBlock(nsamples);
+	if (held || IsCSMKey())
+		csmch->SetCSMKey(IsCSMKey(), true);
+	return n;
 }
 
 #endif // defined(BUILD_OPN) || defined(BUILD_OPNA) || defined (BUILD_OPNB)
@@ -335,8 +336,6 @@ void OPN::Mix(Sample* buffer, int nsamples)
 //	[FmGenEngine] 追加。元の Mix の本体で、加算先を FM と SSG で分けた。
 void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 {
-#define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
-
 	if (ssg)
 		psg.Mix(ssg, nsamples);
 	if (!fm)
@@ -355,6 +354,19 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 		ch[2].op[3].SetFNum(fnum[2]);
 	}
 	
+	// [FmGenEngine] CSM の鍵が変わる所で区切る
+	for (int n; nsamples > 0; fm += n * 2, nsamples -= n)
+	{
+		n = BeginFMBlock(nsamples);
+		MixBlock(fm, n);
+		EndBlock(n);
+	}
+}
+
+void OPN::MixBlock(Sample* fm, int nsamples)
+{
+#define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
+
 	int actch = (((ch[2].Prepare() << 2) | ch[1].Prepare()) << 2) | ch[0].Prepare();
 	if (actch & 0x15)
 	{
@@ -372,7 +384,7 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 		}
 	}
 	else
-		chip.Skip(nsamples);	// [FmGenEngine] 追加
+		chip.Skip(nsamples);
 #undef IStoSample
 }
 
@@ -1014,6 +1026,17 @@ stop:
 //			nsamples	合成サンプル数
 //
 void OPNABase::FMMix(Sample* buffer, int nsamples)
+{
+	// [FmGenEngine] CSM の鍵が変わる所で区切る
+	for (int n; nsamples > 0; buffer += n * 2, nsamples -= n)
+	{
+		n = BeginFMBlock(nsamples);
+		FMMixBlock(buffer, n);
+		EndBlock(n);
+	}
+}
+
+void OPNABase::FMMixBlock(Sample* buffer, int nsamples)
 {
 	if (fmvolume > 0)
 	{

@@ -50,30 +50,39 @@ inline void Operator::ResetFB()
 //	キーオン
 inline void Operator::KeyOn()
 {
-	if (!keyon_)
+	if (eg_phase_ == off || eg_phase_ == release)
 	{
-		keyon_ = true;
-		if (eg_phase_ == off || eg_phase_ == release)
-		{
-			if (param_changed_)		// [FmGenEngine] 追加。今の音程の KSR でアタックの速さを決める
-				Prepare();
-			ssg_phase_ = -1;
-			ShiftPhase(attack);
-			EGUpdate();
-			in2_ = out_ = out2_ = 0;
-			pg_count_ = 0;
-		}
+		if (param_changed_)		// [FmGenEngine] 追加。今の音程の KSR でアタックの速さを決める
+			Prepare();
+		ssg_phase_ = -1;
+		ShiftPhase(attack);
+		EGUpdate();
+		in2_ = out_ = out2_ = 0;
+		pg_count_ = 0;
 	}
 }
 
 //	キーオフ
 inline void	Operator::KeyOff()
 {
-	if (keyon_)
-	{
-		keyon_ = false;
-		ShiftPhase(release);
-	}
+	ShiftPhase(release);
+}
+
+//	[FmGenEngine] 追加
+inline void Operator::SetKey(uint key, bool on)
+{
+	uint8 keys = on ? keys_ | key : keys_ & ~key;
+	if (!keys_ && keys)
+		KeyOn();
+	else if (keys_ && !keys)
+		KeyOff();
+	keys_ = keys;
+}
+
+inline void Operator::SetCSMKey(bool on, bool hold)
+{
+	eg_hold_ = hold && on && !keys_;
+	SetKey(keycsm, on);
 }
 
 //	オペレータは稼働中か？
@@ -265,24 +274,34 @@ inline void Chip::SetPML(uint l)
 }
 
 // ---------------------------------------------------------------------------
-//	[FmGenEngine] 追加。EG の時計。チップの 3 サンプルで 1 進む
-#define FM_EGPERIOD		(3 << FM_RATIOBITS)
-
+//	[FmGenEngine] 追加。チップの時間を進める。EG の時計は、チップの 3 サンプルで 1 進む
 inline void Chip::Clock()
 {
+	pos_ += ratio_;
+	ticks_ = pos_ >> FM_RATIOBITS;
+	pos_ &= (1 << FM_RATIOBITS) - 1;
+
 	eg_ticks_ = 0;
-	for (eg_timer_ += ratio_; eg_timer_ >= FM_EGPERIOD; eg_timer_ -= FM_EGPERIOD)
+	for (uint n = ticks_; n > 0; n--)
 	{
-		eg_count_++;
-		eg_ticks_++;
+		if (++eg_div_ == 3)
+		{
+			eg_div_ = 0;
+			eg_count_++;
+			eg_ticks_++;
+		}
 	}
 }
 
-inline void Chip::Skip(uint nsamples)
+inline uint Chip::Skip(uint nsamples)
 {
-	unsigned long long t = eg_timer_ + (unsigned long long)ratio_ * nsamples;
-	eg_count_ += uint(t / FM_EGPERIOD);
-	eg_timer_ = uint(t % FM_EGPERIOD);
+	unsigned long long t = pos_ + (unsigned long long)ratio_ * nsamples;
+	pos_ = uint(t) & ((1 << FM_RATIOBITS) - 1);
+	uint ticks = uint(t >> FM_RATIOBITS);
+	eg_div_ += ticks;
+	eg_count_ += eg_div_ / 3;
+	eg_div_ %= 3;
+	return ticks;
 }
 
 

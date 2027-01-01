@@ -1,8 +1,9 @@
 // OPM・OPP・OPZ を、ymfm と標本ごとに比べる。
 //
-// 使い方: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>] [-v]
+// 使い方: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>] [--only <組>] [-v]
 //   --dut を省くと fmgen。ymfm:<チップ> を渡すと、比べられる側も ymfm にする
 //   (同じチップなら違いは 0、別のチップなら違う項目だけが NG になる。判定の点検に使う)
+//   --only <組> で、その組だけを走らせる。組は pitch、eg、lfo、noise、wave、level、csm、test
 //   -v で、項目ごとの値を全部出す
 //
 // どちらもチップ本来のレート (1 標本 = 64 クロック) で動かす。項目の番号は doc/plan.md のもの。
@@ -35,7 +36,6 @@
 
 namespace {
 
-// 1 標本がちょうど 16 マイクロ秒になり、fmgen のタイマー (マイクロ秒単位) に端数が出ない
 constexpr uint32_t CLOCK = 4000000;
 constexpr uint32_t RATE = CLOCK / 64;
 
@@ -95,10 +95,10 @@ public:
     }
     void step() override
     {
-        m_intf.advance(64);
         typename Chip::output_data o;
         m_chip.generate(&o, 1);
         out = o.data[0];
+        m_intf.advance(64);
     }
     double phase() const override { return op().m_phase / double(1 << 20); }
     double phaseWrap() const override { return 4096; }
@@ -114,11 +114,14 @@ private:
 class FmgenOpm : public Side
 {
 public:
-    FmgenOpm() { m_chip.Init(CLOCK, RATE); }
+    FmgenOpm()
+    {
+        m_chip.Init(CLOCK, RATE);
+        m_chip.SetTimerInMix(true);
+    }
     void write(int addr, int data) override { m_chip.SetReg(addr, data); }
     void step() override
     {
-        m_chip.Count(1000000 / RATE);
         FM::Sample b[2] = { 0, 0 };
         m_chip.Mix(b, 1);
         out = b[0];
@@ -534,6 +537,25 @@ void lfo()
     }
     judge("M1", "PM の、音域の端での頭打ち", edge, 0.01, "セント");
 
+    // ノイズの波形。AM と PM を 1 標本ずつ比べる
+    double nam = 0, npm = 0;
+    for (int lf : { 0xe0, 0xff, 0xc3 })
+    {
+        Pair p;
+        p.voice(31, 0x80, 0, 15, 0, 0x4a);
+        p.w(0x18, lf); p.w(0x1b, 3); p.w(0x19, 0xff); p.w(0x19, 0x50); p.w(0x38, 0x72);
+        p.on(); p.run(20000);       // ymfm の波形の表が、一巡ぶん埋まるまで
+        for (int i = 0; i < 20000; i++)
+        {
+            const double a = p.d->phase(), b = p.r->phase();
+            p.step();
+            npm = std::max(npm, std::fabs(cents(cycles(*p.d, a), cycles(*p.r, b))));
+            nam = std::max(nam, std::fabs(p.d->amDb() - p.r->amDb()));
+        }
+    }
+    judge("M16", "LFO のノイズ波形の AM", nam, 0.01, "dB");
+    judge("M16", "LFO のノイズ波形の PM", npm, 0.01, "セント");
+
     // 鳴っていない間も LFO が進むか。黙らせてから鳴らし、AM の位置を比べる
     double silent = 0;
     for (int wait : { 100, 1777, 5000 })
@@ -604,8 +626,34 @@ void noise()
             worst = diff, at = nf;
         level = std::max(level, std::fabs(10 * std::log10(e[0] / e[1])));
     }
-    judge("M11", "ノイズの符号が変わる回数", worst, 2.0, "%", worst > 2.0 ? "NFRQ %d" : "", at);
+    judge("M11", "ノイズの符号が変わる回数", worst, 0.01, "%", worst > 0.01 ? "NFRQ %d" : "", at);
     judge("-", "ノイズの大きさ", level, 0.3, "dB");
+
+    // 符号の並び。出力の遅れの分をずらして比べる
+    int bad = 1 << 30;
+    {
+        Pair p;
+        p.w(0x2f, 0x4a); p.w(0x5f, 1); p.w(0x7f, 0); p.w(0x9f, 31); p.w(0xbf, 0); p.w(0xdf, 0); p.w(0xff, 15);
+        p.w(0x0f, 0x80 | 29);
+        p.w(0x08, 0x47);
+        std::vector<int> d, r;
+        for (int i = 0; i < 50000; i++)
+        {
+            if (i == 20000) p.w(0x0f, 0x80 | 7);
+            if (i == 30000) p.w(0x0f, 0x80 | 31);
+            p.step();
+            d.push_back(p.d->out);
+            r.push_back(p.r->out);
+        }
+        for (int lag = 0; lag < 6; lag++)
+        {
+            int n = 0;
+            for (int i = 100; i < 49000; i++)
+                n += (d[i + lag] < 0) != (r[i] < 0);
+            bad = std::min(bad, n);
+        }
+    }
+    judge("M11", "ノイズの並び", bad, 0, "標本");
 }
 
 void wave()
@@ -714,8 +762,60 @@ void csm()
         held = std::max(held, std::abs(loud[0] - loud[1]) * 100. / len);
     }
     judge("M13", "CSM の鳴り始めの回数", count, 0, "回");
-    judge("M13", "CSM の最初の鳴り始め", first, 2, "標本");
-    judge("M13", "CSM の鳴っている割合", held, 1, "ポイント");
+    judge("M13", "CSM の最初の鳴り始め", first, 0, "標本");
+    judge("M13", "CSM の鳴っている割合", held, 0, "ポイント");
+
+    // CSM とレジスタの鍵を混ぜ、途中で値を変えて、減衰量を 1 標本ずつ比べる
+    int bad = 0, total = 0;
+    for (uint32_t seed = 1; seed <= 20; seed++)
+    {
+        std::mt19937 rng(seed);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        Pair p;
+        p.voice(31, 10, 8, 8, 1, 0x4a);
+        p.w(0x10, 0xf0);
+        p.w(0x14, 0x81);
+        for (int k = 0; k < 300; k++)
+        {
+            switch (below(7))
+            {
+            case 0: p.w(0x98, below(4) << 6 | (12 + below(20))); break;
+            case 1: p.w(0xb8, below(32)); break;
+            case 2: p.w(0xf8, below(256)); break;
+            case 3: p.w(0x10, 0xc0 + below(64)); break;
+            case 4: p.w(0x11, below(4)); break;
+            case 5: p.w(0x14, (below(3) ? 0x80 : 0) | (below(4) ? 1 : 0)); break;
+            case 6: below(2) ? p.on() : p.off(); break;
+            }
+            for (int n = 2 + below(below(6) ? 80 : 1500); n > 0; n--)
+            {
+                p.step();
+                total++;
+                bad += p.d->eg() != p.r->eg();
+            }
+        }
+    }
+    judge("M13", "CSM のエンベロープの軌跡 (乱数の書き込み)", bad * 100. / total, 0, "%", bad ? "食い違った標本 %d / %d" : "", bad, total);
+
+    // CSM の間に書いた TL が、すぐ効くか
+    double tl = 0;
+    {
+        Pair p;
+        p.voice(31, 0, 0, 15, 0, 0x4a);
+        p.w(0x14, 0x80);
+        p.on(); p.run(200);
+        p.w(0x78, 0x20);
+        p.run(20);
+        double e[2] = {};
+        for (int i = 0; i < 4000; i++)
+        {
+            p.step();
+            e[0] += double(p.d->out) * p.d->out;
+            e[1] += double(p.r->out) * p.r->out;
+        }
+        tl = std::fabs(10 * std::log10(e[0] / e[1]));
+    }
+    judge("M21", "CSM の間に書いた TL", tl, 0.1, "dB");
 }
 
 void testRegister()
@@ -754,7 +854,8 @@ bool parseChip(const std::string& s, ChipType& t)
 
 int usage()
 {
-    fprintf(stderr, "usage: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>] [-v]\n");
+    fprintf(stderr, "usage: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>]\n"
+                    "               [--only <pitch|eg|lfo|noise|wave|level|csm|test>] [-v]\n");
     return 2;
 }
 
@@ -763,7 +864,7 @@ int usage()
 int main(int argc, char** argv)
 {
     Console console;
-    std::string dut = "fmgen";
+    std::string dut = "fmgen", only;
     if (argc < 2 || !parseChip(argv[1], gChip))
         return usage();
     for (int i = 2; i < argc; i++)
@@ -773,6 +874,8 @@ int main(int argc, char** argv)
             gVerbose = true;
         else if (a == "--dut" && i + 1 < argc)
             dut = argv[++i];
+        else if (a == "--only" && i + 1 < argc)
+            only = argv[++i];
         else
             return usage();
     }
@@ -790,17 +893,22 @@ int main(int argc, char** argv)
     }
 
     printf("%s と ymfm の %s (値は「比べられる側 / ymfm」の順)\n", dut.c_str(), kNames[int(gChip)]);
-    pitch();
-    ksr();
-    envelope();
-    envelopeTrace();
-    rekey();
-    lfo();
-    noise();
-    wave();
-    level();
-    csm();
-    testRegister();
+    const std::pair<const char*, std::vector<void (*)()>> groups[] = {
+        { "pitch", { pitch, ksr } },
+        { "eg", { envelope, envelopeTrace, rekey } },
+        { "lfo", { lfo } },
+        { "noise", { noise } },
+        { "wave", { wave } },
+        { "level", { level } },
+        { "csm", { csm } },
+        { "test", { testRegister } },
+    };
+    for (const auto& g : groups)
+        if (only.empty() || only == g.first)
+            for (auto f : g.second)
+                f();
+    if (!gItems)
+        return usage();
     printf("%d 項目のうち、違い %d\n", gItems, gNg);
     return gNg ? 1 : 0;
 }
