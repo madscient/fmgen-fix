@@ -8,7 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(FMGEN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src" CACHE PATH "試験する fmgen の src")
 set(NUKED_OPM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../NukedEngine/cores/opm" CACHE PATH "比べる相手の Nuked-OPM (opm.c と opm.h)")
-set(OPZ_LLE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../YM2414-LLE" CACHE PATH "比べる相手の YM2414-LLE (opz_lle.c と opz_lle.h)")
+set(NUKED_OPN2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../NukedEngine/cores/opn2" CACHE PATH "比べる相手の Nuked-OPN2 (ym3438.c と ym3438.h)")
+set(NUKED_OPNB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Nuked-OPNB" CACHE PATH "比べる相手の Nuked-OPNB (opnb.c と opnb.h)")
+set(OPZ_LLE_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/../../YM2414-LLE" CACHE PATH "比べる相手の YM2414-LLE (opz_lle.c と opz_lle.h)")
 set(YMFM_SRC_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/../../ymfm-fix/src" CACHE PATH "比べる相手の ymfm-fix の src")
 
 if (NOT WIN32)
@@ -49,6 +51,19 @@ if (EXISTS "${OPZ_LLE_DIR}/opz_lle.c")
     target_link_libraries(opz_cmp PRIVATE opz_lle)
 else()
     message(WARNING "YM2414-LLE が無いので opz_cmp を作らない: ${OPZ_LLE_DIR}")
+endif()
+
+if (EXISTS "${NUKED_OPN2_DIR}/ym3438.c" AND EXISTS "${NUKED_OPNB_DIR}/opnb.c")
+    add_library(opn_ref STATIC ${NUKED_OPN2_DIR}/ym3438.c ${NUKED_OPNB_DIR}/opnb.c)
+
+    add_executable(opn_cmp opn_cmp.cpp ${FMGEN_SOURCES})
+    target_include_directories(opn_cmp PRIVATE ${FMGEN_SRC_DIR})
+    target_compile_options(opn_cmp PRIVATE ${FMGEN_OPTIONS})
+    target_compile_definitions(opn_cmp PRIVATE private=public protected=public _ALLOW_KEYWORD_MACROS NOMINMAX
+        NUKED_OPN2_H="${NUKED_OPN2_DIR}/ym3438.h" NUKED_OPNB_H="${NUKED_OPNB_DIR}/opnb.h")
+    target_link_libraries(opn_cmp PRIVATE opn_ref)
+else()
+    message(WARNING "Nuked-OPN2 か Nuked-OPNB が無いので opn_cmp を作らない: ${NUKED_OPN2_DIR} ${NUKED_OPNB_DIR}")
 endif()
 
 if (EXISTS "${YMFM_SRC_DIR}/ymfm_opm.cpp")

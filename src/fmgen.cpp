@@ -10,9 +10,6 @@
 // 	謎:
 //		OPNB の CSM モード(仕様がよくわからない)
 //
-//	制限:
-//		・AR!=31 で SSGEC を使うと波形が実際と異なる可能性あり
-//
 //	謝辞:
 //		Tatsuyuki Satoh さん(fm.c)
 //		Hiromitsu Shioya さん(ADPCM-A)
@@ -26,30 +23,20 @@
 #include "fmgen.h"
 #include "fmgeninl.h"
 #include "opmpitch.h"
+#include "opnpitch.h"
 
 #define LOGNAME "fmgen"
 
 // ---------------------------------------------------------------------------
 
 #define FM_EG_BOTTOM 0x3ff	// [FmGenEngine] 955 から変更。チップの EG の端の値
+#define FM_EG_SSGTURN 0x200	// [FmGenEngine] 追加。SSG-EG で折り返す所
 
 // ---------------------------------------------------------------------------
 //	Table/etc
 //
 namespace FM
 {
-	const uint8 Operator::notetable[128] =
-	{
-		 0,  0,  0,  0,  0,  0,  0,  1,  2,  3,  3,  3,  3,  3,  3,  3, 
-		 4,  4,  4,  4,  4,  4,  4,  5,  6,  7,  7,  7,  7,  7,  7,  7, 
-		 8,  8,  8,  8,  8,  8,  8,  9, 10, 11, 11, 11, 11, 11, 11, 11, 
-		12, 12, 12, 12, 12, 12, 12, 13, 14, 15, 15, 15, 15, 15, 15, 15, 
-		16, 16, 16, 16, 16, 16, 16, 17, 18, 19, 19, 19, 19, 19, 19, 19, 
-		20, 20, 20, 20, 20, 20, 20, 21, 22, 23, 23, 23, 23, 23, 23, 23, 
-		24, 24, 24, 24, 24, 24, 24, 25, 26, 27, 27, 27, 27, 27, 27, 27, 
-		28, 28, 28, 28, 28, 28, 28, 29, 30, 31, 31, 31, 31, 31, 31, 31, 
-	};
-	
 	const int8 Operator::dttable[256] =
 	{
 		  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -70,119 +57,22 @@ namespace FM
 		-16,-16,-18,-20,-22,-24,-26,-28,-32,-34,-38,-40,-44,-44,-44,-44,
 	};
 
-	const int Operator::ssgenvtable[8][2][3][2] =
-	{
-		1, 1,  1, 1,  1, 1,		// 08 
-		0, 1,  1, 1,  1, 1,		// 08 56~
-		0, 1,  2, 0,  2, 0,		// 09
-		0, 1,  2, 0,  2, 0,		// 09
-		1,-1,  0, 1,  1,-1,		// 10
-		0, 1,  1,-1,  0, 1,		// 10 60~
-		1,-1,  0, 0,  0, 0,		// 11
-		0, 1,  0, 0,  0, 0,		// 11 60~
-		2,-1,  2,-1,  2,-1,		// 12
-		1,-1,  2,-1,  2,-1,		// 12 56~
-		1,-1,  0, 0,  0, 0,		// 13
-		1,-1,  0, 0,  0, 0,		// 13
-		0, 1,  1,-1,  0, 1,		// 14
-		1,-1,  0, 1,  1,-1,		// 14 60~
-		0, 1,  2, 0,  2, 0,		// 15
-		1,-1,  2, 0,  2, 0,		// 15 60~
-	};
-
-	// fixed equasion-based tables
-	// [FmGenEngine] pmtable は OPNA だけにした。OPM の揺れは opmpitch.h で計算する
-	int		pmtable[8][FM_LFOENTS];
-	uint	amtable[2][4][FM_LFOENTS];
-
-	static bool tablemade = false;
 }
 
 namespace FM
 {
 
 // ---------------------------------------------------------------------------
-//	テーブル作成
-//
-void MakeLFOTable()
-{
-	if (tablemade)
-		return;
-
-	tablemade = true;
-	
-	int i;
-
-	static const double pms[8] =
-	{
-		0, 1/360., 2/360., 3/360.,  4/360.,  6/360., 12/360.,  24/360.,	// OPNA
-	};
-	//		 3		 6,      12      30       60       240      420		/ 720
-	//	1.000963
-	//	lfofref[level * max * wave];
-	//	pre = lfofref[level][pms * wave >> 8];
-	static const uint8 amt[2][4] = 
-	{
-		{ 31, 6, 4, 3 }, // OPNA
-		{ 31, 2, 1, 0 }, //	OPM
-	};
-	
-	for (i=0; i<8; i++)
-	{
-		double pmb = pms[i];
-		for (int j=0; j<FM_LFOENTS; j++)
-		{
-			double w = 0.6 * pmb * sin(2 * j * 3.14159265358979323846 / FM_LFOENTS) + 1;
-			pmtable[i][j] = int(0x10000 * (w - 1));
-		}
-	}
-	for (int type = 0; type < 2; type++)
-	{
-		for (i=0; i<4; i++)
-		{
-			for (int j=0; j<FM_LFOENTS; j++)
-			{
-				amtable[type][i][j] = (((j * 4) >> amt[type][i]) * 2) << 2;
-			}
-		}
-	}
-}
-
-
-// ---------------------------------------------------------------------------
 //	チップ内で共通な部分
 //
 Chip::Chip()
-: ratio_(0), aml_(0), pml_(0), optype_(typeN)
 {
 }
 
-//	クロック・サンプリングレート比に依存するテーブルを作成
+//	クロック・サンプリングレート比を設定
 void Chip::SetRatio(uint ratio)
 {
-	if (ratio_ != ratio)
-	{
-		ratio_ = ratio;
-		MakeTable();
-	}
-}
-
-void Chip::MakeTable()
-{
-	int h, l;
-	
-	// PG Part
-	static const float dt2lv[4] = { 1.f, 1.414f, 1.581f, 1.732f };
-	for (h=0; h<4; h++)
-	{
-		assert(2 + FM_RATIOBITS - FM_PGBITS >= 0);
-		double rr = dt2lv[h] * double(ratio_) / (1 << (2 + FM_RATIOBITS - FM_PGBITS));
-		for (l=0; l<16; l++)
-		{
-			int mul = l ? l * 2 : 1;
-			multable_[h][l] = uint(mul * rr);
-		}
-	}
+	ratio_ = ratio;
 }
 
 
@@ -202,9 +92,8 @@ FM::Operator::Operator()
 
 	// EG Part
 	ar_ = dr_ = sr_ = rr_ = key_scale_rate_ = 0;
-	ams_ = amtable[0][0];
 	mute_ = false;
-	tl_out_ = false;
+	tl_out_ = 0;
 	ssg_type_ = 0;
 
 	// PG Part
@@ -222,12 +111,15 @@ FM::Operator::Operator()
 void FM::Operator::Reset()
 {
 	// EG part
-	tl_ = tl_latch_ = 127 * 8;
-	ShiftPhase(off);
-	ssg_phase_ = 0;
-	keys_ = 0;			// [FmGenEngine] 追加
+	tl_ = 127 * 8;
+	eg_phase_ = off;
+	eg_level_ = FM_EG_BOTTOM;
+	// [FmGenEngine] 追加
+	ssg_dir_ = inverted_ = false;
+	keys_ = pressed_ = last_keys_ = 0;
+	released_ = key_work_ = 0;
+	again_ = last_again_ = false;
 	keyon_ = false;
-	eg_hold_ = false;
 
 	// PG part
 	pg_count_ = 0;
@@ -273,61 +165,65 @@ void Operator::MakeTable()
 		sinetable[FM_OPSINENTS / 2 + i] = s * 2 + 1;
 	}
 
-	::FM::MakeLFOTable();
-
 	tablehasmade = true;
 }
 
 
 
-//	[FmGenEngine] 追加。OPM 系の音程を設定
+//	[FmGenEngine] 追加。音程を設定。OPM 系は OPMPitch、OPN 系は OPNPitch の単位
 inline void FM::Operator::SetPitch(int pitch)
 {
+	if (pitch_ == pitch)
+		return;
 	pitch_ = pitch; param_changed_ = true;
 	PARAMCHANGE(1);
 }
 
-//	[FmGenEngine] 追加。OPM 系の音程に、LFO の揺れ pm を足す。DT1 と KSR を決めるキーコードも、
-//	揺れを足した後の音程から取る。
+//	[FmGenEngine] 追加。音程に LFO の揺れ pm を入れて、1 サンプルに進む位相を決める。
+//	OPM 系では、DT1 と KSR を決めるキーコードも、揺れを足した後の音程から取る。
 //	チップの位相は 2^20 で 1 周、MUL は 0.5 倍を表すために 2 倍で持ち、後で半分にする。
-//	その切り捨てまで合わせてから、fmgen の単位 (2^(20+PGBITS) で 1 周) に直す
+//	その切り捨てまで合わせる
 void FM::Operator::SetPM(int pm)
 {
 	pm_ = pm;
-	int pitch = OPMPitch::Add(pitch_, pm, detune2_);
-	bn_ = OPMPitch::KeyCode(pitch);
-	uint step = (OPMPitch::Step(pitch) + dttable[detune_ + bn_] / 2) & 0x1ffff;
-	step = step * (multiple_ ? multiple_ * 2 : 1) >> 1;
-	pg_diff_ = step * (chip_->GetRatio() << (FM_PGBITS - FM_RATIOBITS));
+	uint step;
+	if (type_ == typeM)
+	{
+		int pitch = OPMPitch::Add(pitch_, pm, detune2_);
+		bn_ = OPMPitch::KeyCode(pitch);
+		step = OPMPitch::Step(pitch);
+	}
+	else
+	{
+		bn_ = OPNPitch::KeyCode(pitch_);
+		step = OPNPitch::Step(pitch_, ms_ & 7, pm);
+	}
+	step = (step + dttable[detune_ + bn_] / 2) & 0x1ffff;
+	pg_diff_ = (step * (multiple_ ? multiple_ * 2 : 1) >> 1) & 0xfffff;
 	key_scale_rate_ = bn_ >> (3-ks_);
 }
 
 //	[FmGenEngine] 追加
 void FM::Operator::SetLevel(uint level)
 {
-	tl_ = tl_latch_ = level;
+	tl_ = level;
 	tl_out_ = mute_ ? 0x3ff : tl_;
 	EGUpdate();
 }
 
-//	[FmGenEngine] 追加。今の段階の速さを、今の KSR で決め直す
-void FM::Operator::UpdateEGRate()
+//	[FmGenEngine] 追加。段階の速さ (0-63)
+inline uint FM::Operator::GetRate(EGPhase phase)
 {
-	switch (eg_phase_)
+	uint rate;
+	switch (phase)
 	{
-	case attack:
-		SetEGRate(ar_ ? Min(63, ar_ + key_scale_rate_) : 0);
-		break;
-	case decay:
-		SetEGRate(dr_ ? Min(63, dr_ + key_scale_rate_) : 0);
-		break;
-	case sustain:
-		SetEGRate(sr_ ? Min(63, sr_ + key_scale_rate_) : 0);
-		break;
-	case release:
-		SetEGRate(Min(63, rr_ + key_scale_rate_));
-		break;
+	case attack:	rate = ar_; break;
+	case decay:		rate = dr_; break;
+	case sustain:	rate = sr_; break;
+	case release:	rate = rr_; break;
+	default:		rate = 0; break;
 	}
+	return rate ? Min(63, rate + key_scale_rate_) : 0;
 }
 
 
@@ -336,126 +232,33 @@ void Operator::Prepare()
 {
 	if (param_changed_)
 	{
+		// [FmGenEngine] AM の大きさ (1/8 段の単位) は、LFO の値の 4 倍をこれだけ右にずらしたもの
+		static const uint8 amshift[2][4] =
+		{
+			{ 31, 5, 3, 2 }, // OPNA
+			{ 31, 2, 1, 0 }, //	OPM
+		};
+
 		param_changed_ = false;
 		//	PG Part
-		if (type_ == typeM)
-		{
-			SetPM(ms_ & 7 ? pm_ : 0);
-		}
-		else
-		{
-			pg_diff_ = (dp_ + dttable[detune_ + bn_]) * chip_->GetMulValue(detune2_, multiple_);
-			pg_diff_lfo_ = pg_diff_ >> 11;
-			key_scale_rate_ = bn_ >> (3-ks_);
-		}
+		SetPM(ms_ & 7 ? pm_ : 0);
 
 		// EG Part
-		tl_out_ = mute_ ? 0x3ff : tl_;
-		
-		if (eg_phase_ == decay)
-			eg_level_on_next_phase_ = sl_ * 8;
-		UpdateEGRate();
+		tl_out_ = mute_ ? 0x3ff : csm_ ? 0 : tl_;
+		steady_ = false;
 
-		// SSG-EG
-		if (ssg_type_ && (eg_phase_ != release))
-		{
-			int m = ar_ >= ((ssg_type_ == 8 || ssg_type_ == 12) ? 56 : 60);
-
-			assert(0 <= ssg_phase_ && ssg_phase_ <= 2);
-			const int* table = ssgenvtable[ssg_type_ & 7][m][ssg_phase_];
-
-			ssg_offset_ = table[0] * 0x200;
-			ssg_vector_ = table[1];
-		}
 		// LFO
-		ams_ = amtable[type_][amon_ ? (ms_ >> 4) & 3 : 0];
+		ams_ = amshift[type_][amon_ ? (ms_ >> 4) & 3 : 0];
 		EGUpdate();
 
 		dbgopout_ = 0;
-	}
-}
-//	envelop の eg_phase_ 変更
-void Operator::ShiftPhase(EGPhase nextphase)
-{
-	switch (nextphase)
-	{
-	case attack:		// Attack Phase
-		tl_ = tl_latch_;
-		if (ssg_type_)
-		{
-			ssg_phase_ = ssg_phase_ + 1;
-			if (ssg_phase_ > 2)
-				ssg_phase_ = 1;
-			
-			int m = ar_ >= ((ssg_type_ == 8 || ssg_type_ == 12) ? 56 : 60);
-
-			assert(0 <= ssg_phase_ && ssg_phase_ <= 2);
-			const int* table = ssgenvtable[ssg_type_ & 7][m][ssg_phase_];
-
-			ssg_offset_ = table[0] * 0x200;
-			ssg_vector_ = table[1];
-		}
-		// [FmGenEngine] 62 以上なら一度に最大にする。次の段階には EGCalc で移る (SSG-EG は元のまま)
-		if ((ar_ + key_scale_rate_) < 62 || !ssg_type_)
-		{
-			SetEGRate(ar_ ? Min(63, ar_ + key_scale_rate_) : 0);
-			if (eg_rate_ >= 62)
-				eg_level_ = 0;
-			eg_phase_ = attack;
-			break;
-		}
-	case decay:			// Decay Phase
-		eg_level_ = 0;
-		if (sl_)
-		{
-			eg_level_on_next_phase_ = ssg_type_ ? Min(sl_ * 8, 0x200) : sl_ * 8;
-
-			SetEGRate(dr_ ? Min(63, dr_ + key_scale_rate_) : 0);
-			eg_phase_ = decay;
-			break;
-		}
-	case sustain:		// Sustain Phase
-		// [FmGenEngine] SL を行き過ぎた分は戻さない (SSG-EG は元のまま)
-		if (ssg_type_)
-			eg_level_ = sl_ * 8;
-		eg_level_on_next_phase_ = ssg_type_ ? 0x200 : 0x400;
-
-		SetEGRate(sr_ ? Min(63, sr_ + key_scale_rate_) : 0);
-		eg_phase_ = sustain;
-		break;
-	
-	case release:		// Release Phase
-		if (ssg_type_)
-		{
-			eg_level_ = eg_level_ * ssg_vector_ + ssg_offset_;
-			ssg_vector_ = 1;
-			ssg_offset_ = 0;
-		}
-		if (eg_phase_ == attack || (eg_level_ < FM_EG_BOTTOM)) //0x400/* && eg_phase_ != off*/))
-		{
-			eg_level_on_next_phase_ = 0x400;
-			SetEGRate(Min(63, rr_ + key_scale_rate_));
-			eg_phase_ = release;
-			break;
-		}
-	case off:			// off
-	default:
-		eg_level_ = FM_EG_BOTTOM;
-		eg_level_on_next_phase_ = FM_EG_BOTTOM;
-		EGUpdate();
-		SetEGRate(0);
-		eg_phase_ = off;
-		break;
 	}
 }
 
 //	Block/F-Num
 void Operator::SetFNum(uint f)
 {
-	dp_ = (f & 2047) << ((f >> 11) & 7);
-	bn_ = notetable[(f >> 7) & 127];
-	param_changed_ = true;
-	PARAMCHANGE(2);
+	SetPitch(f & OPNPitch::mask);
 }
 
 //	１サンプル合成
@@ -477,21 +280,15 @@ inline FM::ISample Operator::LogToLin(uint a)
 #endif
 }
 
-inline void Operator::EGUpdate()
+//	[FmGenEngine] 追加。SSG-EG の向きを入れた減衰量
+inline int Operator::GetLevel()
 {
-	if (!ssg_type_)
-	{
-		eg_out_ = Min(tl_out_ + eg_level_, 0x3ff) << (1 + 2);
-	}
-	else
-	{
-		eg_out_ = Min(tl_out_ + eg_level_ * ssg_vector_ + ssg_offset_, 0x3ff) << (1 + 2);
-	}
+	return inverted_ ? (FM_EG_SSGTURN - eg_level_) & 0x3ff : eg_level_;
 }
 
-inline void Operator::SetEGRate(uint rate)
+inline void Operator::EGUpdate()
 {
-	eg_rate_ = rate;
+	eg_out_ = Min(tl_out_ + GetLevel(), 0x3ff) << (1 + 2);
 }
 
 //	[FmGenEngine] 追加。EG の時計が count になったときの変化量 (0-8)
@@ -512,116 +309,128 @@ static inline int EGIncrement(uint rate, uint count, uint fast)
 	return (slow[rate & 3] >> ((count >> shift) & 7)) & 1;
 }
 
-//	EG 計算
-//	[FmGenEngine] 回数を自分で数えず、チップに 1 つの時計の値 (count) から決める。OPM では使わない
-void FM::Operator::EGCalc(uint count)
+//	[FmGenEngine] 追加。次のサンプルの鍵を取り出す
+inline bool FM::Operator::TakeKey()
 {
-	// 段階を移るかは、時計が進むときに、その時点の設定で決める
-	if (eg_phase_ == attack && eg_level_ == 0)
-		ShiftPhase(decay);
-	// SL は一致だけを見る。通り過ぎた所に SL を書き換えると、そのまま減り続ける
-	if (eg_phase_ == decay && !ssg_type_ && eg_level_ >> 4 == eg_level_on_next_phase_ >> 4)
-		ShiftPhase(sustain);
-
-	// OPN の時計は 12 ビットで、0 を飛ばして 1〜4095 を回る。rate 2〜7 では、下位のビットが
-	// 効く所まで数えない。速い側は、次の値を見る
-	uint timer = count % 4095 + 1;
-	int inc = EGIncrement(eg_rate_, timer, timer + 1);
-	if (!inc)
-		return;
-
-	if (eg_phase_ == attack)
+	if (!key_work_)
+		return keys_ != 0;
+	key_work_--;
+	uint8 keys = keys_ | pressed_;
+	bool key = ((keys & ~late_) | (last_keys_ & late_)) != 0;
+	bool again = late_ ? last_again_ : again_;
+	last_keys_ = keys;
+	last_again_ = again_;
+	pressed_ = released_ = 0;
+	again_ = false;
+	if (again && key && keyon_)
 	{
-		// rate 62 からは、キーオンのときに一度に最大になる。アタックの途中で 62 以上に
+		eg_level_ = GetLevel();
+		eg_phase_ = release;
+		ssg_dir_ = inverted_ = false;
+		keyon_ = false;
+	}
+	return key;
+}
+
+//	[FmGenEngine] EG をチップの 1 サンプル分進める。元の EGCalc と ShiftPhase を置き換えた。
+//	チップは、鍵・段階・向き・減衰量の次の値を、どれも今の値から同時に決める。段階は
+//	1 サンプルごとに見直し、減衰量は時計の進むサンプル (tick) にだけ変わる。
+//	段階が変わるサンプルでは減衰が進まず、行き過ぎた分は戻らない
+void FM::Operator::EGCalc(bool key, bool tick, uint count)
+{
+	// SSG-EG は、bit0 が 1 なら 1 回で終わり、bit1 が 1 なら折り返しで向きが変わる。
+	// bit2 は最初の向き。終わった後に、いちばん大きい音で止まるのは B と D
+	bool ssg = ssg_type_ != 0;
+	bool turn = ssg && eg_level_ >= FM_EG_SSGTURN;
+	bool start = key && !keyon_;
+	bool restart = start || (keyon_ && turn && !(ssg_type_ & 1));
+	bool hold = ssg && key && ((ssg_type_ & 7) == 3 || (ssg_type_ & 7) == 5);
+
+	if (start || (turn && !(ssg_type_ & 3)))
+		pg_count_ = 0;
+
+	// 離したときは、聞こえている大きさから減衰する
+	int level = keyon_ && !key ? GetLevel() : eg_level_;
+	bool bottom = level >= (ssg ? FM_EG_SSGTURN : 0x3f0);
+	EGPhase phase = restart ? attack : eg_phase_;
+	uint rate = GetRate(phase);
+	int inc = 0, diff = 0;
+	if (tick)
+	{
+		// OPN の時計は 12 ビットで、0 を飛ばして 1〜4095 を回る。rate 2〜7 では、下位のビットが
+		// 効く所まで数えない。
+		// OPM の速い側は、時計のいちばん下の桁だけが、先に次の値になっている
+		if (type_ == typeN)
+			count = count % 4095 + 1;
+		inc = EGIncrement(rate, count, type_ == typeM ? count ^ 1 : count);
+	}
+
+	if (phase == attack)
+	{
+		// rate 62 からは、始まるときに一度に最大になる。アタックの途中で 62 以上に
 		// 変えると、進まなくなる
-		if (eg_rate_ < 62)
-			eg_level_ -= ((eg_level_ + 1) * inc + 15) >> 4;
-		EGUpdate();
+		if (restart && rate >= 62)
+			level = 0;
+		else if (!restart && level == 0)
+			phase = decay;
+		else if (inc && key && level && rate < 62 && eg_phase_ == attack)
+			diff = -(((level + 1) * inc + 15) >> 4);
 	}
-	else
+	// SL は一致だけを見る。通り過ぎた所に SL を書き換えると、そのまま減り続ける
+	else if (phase == decay && level >> 4 == int(sl_) >> 1)
+		phase = sustain;
+	else if (!bottom)
+		diff = ssg ? inc * 4 : inc;
+
+	// CSM の鍵は、外してある TL を、減衰量に OR で入れる
+	if (csm_ && (last_keys_ & keycsm))
+		level |= tl_;
+
+	if (!restart)
 	{
-		if (!ssg_type_)
+		if (eg_phase_ != attack && bottom && !hold)
 		{
-			eg_level_ += inc;
-			if (eg_phase_ == decay)
-			{
-				if (eg_level_ >= 0x400)
-					ShiftPhase(off);
-			}
-			else if (eg_level_ >= eg_level_on_next_phase_)
-				ShiftPhase(EGPhase(eg_phase_+1));
-			EGUpdate();
+			phase = off;
+			level = FM_EG_BOTTOM;
 		}
-		else
-		{
-			eg_level_ += 4 * inc;
-			if (eg_level_ >= eg_level_on_next_phase_)
-			{
-				EGUpdate();
-				switch (eg_phase_)
-				{
-				case decay:
-					ShiftPhase(sustain);
-					break;
-				case sustain:
-					ShiftPhase(attack);
-					break;
-				case release:
-					ShiftPhase(off);
-					break;
-				}
-			}
-		}
+		else if (!key)
+			phase = release;
 	}
+
+	bool dir = ssg && keyon_ && ssg_dir_;
+	if (turn && keyon_ && (ssg_type_ & 2))
+		dir = (ssg_type_ & 1) || !dir;
+	ssg_dir_ = dir;
+	inverted_ = key && dir != ((ssg_type_ & 4) != 0);
+
+	keyon_ = key;
+	eg_phase_ = phase;
+	eg_level_ = (level + diff) & 0x3ff;
+	EGUpdate();
+
+	// 次のサンプルで、段階や向きが変わることがあるか
+	if (IsSSGEG() || (last_keys_ & keycsm))
+		steady_ = false;
+	else if (phase == attack)
+		steady_ = key && eg_level_ != 0;
+	else if (phase == off)
+		steady_ = true;
+	else
+		steady_ = eg_level_ < (ssg ? FM_EG_SSGTURN : 0x3f0) && (phase != decay || eg_level_ >> 4 != int(sl_) >> 1);
 }
 
+//	[FmGenEngine] 前のサンプルから今のサンプルまでの、EG の変化。鍵が入ったかどうかで結果が
+//	変わるので、出力を計算する直前に進める
 inline void FM::Operator::EGStep()
-{
-	if (eg_hold_)
-		return;
-	for (uint n = chip_->GetEGTicks(); n > 0; n--)
-		EGCalc(chip_->GetEGCount() - n + 1);
-}
-
-//	[FmGenEngine] 追加。OPM の EG。段階は 1 サンプルごとに見直し、減衰量は時計の進むサンプルに
-//	変わる。その変化量は、見直す前の段階で決まる。出力を計算した後に呼ぶ
-inline void FM::Operator::EGStepM()
 {
 	for (uint n = chip_->GetTicks(); n > 0; n--)
 	{
-		eg_last_ = eg_level_;
-		if (eg_phase_ == off)
-			return;
-
-		EGPhase phase = eg_phase_;
-		uint rate = eg_rate_;
-		bool reached = eg_level_ >> 4 == int(sl_) >> 1;
-		if (phase != attack && eg_level_ >= 0x3f0)
-		{
-			ShiftPhase(off);
-			return;
-		}
-		if (phase == attack ? eg_level_ == 0 : phase == decay && reached)
-		{
-			eg_phase_ = EGPhase(phase + 1);
-			UpdateEGRate();
-		}
-
-		// OPM の速い側は、時計のいちばん下の桁だけが、先に次の値になっている
 		uint count;
-		int inc = chip_->GetEGTime(n - 1, count) ? EGIncrement(rate, count, count ^ 1) : 0;
-		if (!inc)
+		bool tick = chip_->GetEGTime(n, count);
+		if (steady_ && !key_work_ && (!tick || eg_phase_ == off))
 			continue;
-		if (phase == attack)
-		{
-			// rate 62 からは、キーオンのときに一度に最大になる。アタックの途中で 62 以上に
-			// 変えると、進まなくなる
-			if (rate < 62 && eg_level_)
-				eg_level_ -= ((eg_level_ + 1) * inc + 15) >> 4;
-		}
-		else if (phase != decay || !reached)
-			eg_level_ += inc;
-		EGUpdate();
+		bool key = TakeKey();
+		EGCalc(key, tick, count);
 	}
 }
 
@@ -629,38 +438,27 @@ inline void FM::Operator::EGStepM()
 inline void FM::Operator::UpdatePM()
 {
 	int pm = chip_->GetPMV(pmlast_);
-	if (pm_ == pm)
-		return;
-	SetPM(pm);
-	UpdateEGRate();
+	if (pm_ != pm)
+		SetPM(pm);
 }
 
 //	PG 計算
-//	ret:2^(20+PGBITS) / cycle
-inline uint32 FM::Operator::PGCalc()
+//	[FmGenEngine] 出力を計算した後に、次のサンプルの位相まで進める
+template<bool lfo>
+inline void FM::Operator::PGStep()
 {
-	uint32 ret = pg_count_;
-	if (chip_->GetPGHold())		// [FmGenEngine] 追加
+	dbgpgout_ = pg_count_;
+	if (chip_->GetPGHold())
 		pg_count_ = 0;
-	pg_count_ += pg_diff_;
-	dbgpgout_ = ret;
-	return ret;
+	if (lfo)
+		UpdatePM();
+	pg_count_ += pg_diff_ * (chip_->GetRatio() << (FM_PGBITS - FM_RATIOBITS));
 }
 
-inline uint32 FM::Operator::PGCalcL()
+//	[FmGenEngine] 追加。AM の大きさ。eg_out_ と同じ単位
+inline uint FM::Operator::GetAM()
 {
-	uint32 ret = pg_count_;
-	if (chip_->GetPGHold())		// [FmGenEngine] 追加
-		pg_count_ = 0;
-	if (type_ == typeM)
-	{
-		UpdatePM();
-		pg_count_ += pg_diff_;
-	}
-	else
-		pg_count_ += pg_diff_ + ((pg_diff_lfo_ * chip_->GetPMV()) >> 5);// & -(1 << (2+IS2EC_SHIFT)));
-	dbgpgout_ = ret;
-	return ret /* + pmv * pg_diff_;*/;
+	return (chip_->GetAM(amlast_) * 4 >> ams_) << (1 + 2);
 }
 
 //	OP 計算
@@ -668,14 +466,11 @@ inline uint32 FM::Operator::PGCalcL()
 template<bool lfo>
 inline FM::ISample FM::Operator::Calc(int mod)
 {
-	uint32 pg = lfo ? PGCalcL() : PGCalc();
-	if (type_ != typeM)
-		EGStep();
-	int pgin = int(pg >> (20+FM_PGBITS-FM_OPSINBITS)) + mod;
+	EGStep();
+	int pgin = int(pg_count_ >> (20+FM_PGBITS-FM_OPSINBITS)) + mod;
 	out2_ = out_;
-	out_ = LogToLin(eg_out_ + SINE(pgin) + (lfo ? ams_[type_ == typeM ? chip_->GetAM(amlast_) : chip_->GetAML()] : 0));
-	if (type_ == typeM)
-		EGStepM();
+	out_ = LogToLin(eg_out_ + SINE(pgin) + (lfo ? GetAM() : 0));
+	PGStep<lfo>();
 
 	dbgopout_ = out_;
 	return out_;
@@ -694,13 +489,12 @@ inline FM::ISample FM::Operator::CalcFB(uint fb)
 template<bool lfo>
 inline FM::ISample FM::Operator::CalcN(uint noise)
 {
-	lfo ? PGCalcL() : PGCalc();
-
-	int eg = (eg_out_ + (lfo ? ams_[chip_->GetAM(amlast_)] : 0)) >> (1 + 2);
+	EGStep();
+	int eg = (eg_out_ + (lfo ? GetAM() : 0)) >> (1 + 2);
 	int lv = (0xff - (Min(eg, 0x3ff) >> 2)) << 3;
 	out2_ = out_;
 	out_ = eg < 0x3fe ? lv ^ ((noise & 1) - 1) : noise & 1 ? 0 : -8;
-	EGStepM();
+	PGStep<lfo>();
 
 	dbgopout_ = out_;
 	return out_;
@@ -716,7 +510,6 @@ const uint8 Channel4::fbtable[8] = { 31, 7, 6, 5, 4, 3, 2, 1 };
 Channel4::Channel4()
 {
 	SetAlgorithm(0);
-	pms = pmtable[0];
 }
 
 // リセット
@@ -736,7 +529,6 @@ int Channel4::Prepare()
 	op[2].Prepare();
 	op[3].Prepare();
 	
-	pms = pmtable[op[0].ms_ & 7];
 	int key = (op[0].IsOn() | op[1].IsOn() | op[2].IsOn() | op[3].IsOn()) ? 1 : 0;
 	int lfo = op[0].ms_ & (op[0].amon_ | op[1].amon_ | op[2].amon_ | op[3].amon_ ? 0x37 : 7) ? 2 : 0;
 	return key | lfo;
@@ -758,20 +550,18 @@ void Channel4::SetKCKF(uint kc, uint kf)
 		op[i].SetPitch(pitch);
 }
 
-//	[FmGenEngine] 追加。OPM の LFO の値から、チャンネルの揺れを決める。単位は KF
-inline void Chip::SetPMV(uint ms)
+//	[FmGenEngine] 追加。LFO の値から、チャンネルの揺れを決める。OPM は音程に足す量 (KF の単位)、
+//	OPN は LFO の位置のまま
+inline void Chip::SetPMV(OpType type, uint ms)
 {
-	pmv_[0] = OPMPitch::PM(pm_[0], ms);
-	pmv_[1] = OPMPitch::PM(pm_[1], ms);
+	for (int i=0; i<2; i++)
+		pmv_[i] = type == typeM ? OPMPitch::PM(pm_[i], ms) : ms ? pm_[i] : 0;
 }
 
 //	[FmGenEngine] 追加。LFO の値から、このチャンネルの揺れを決める
 inline void Channel4::SetPMV()
 {
-	if (op[0].type_ == typeM)
-		chip_->SetPMV(op[0].ms_ & 7);
-	else
-		chip_->SetPMV(pms[chip_->GetPML()]);
+	chip_->SetPMV(op[0].type_, op[0].ms_ & 7);
 }
 
 //	[FmGenEngine] 追加。鍵が入る前に、OPM の LFO の揺れを今の値にする。鳴っていない間は計算を
@@ -794,11 +584,18 @@ void Channel4::KeyControl(uint key)
 }
 
 //	[FmGenEngine] 追加。CSM の鍵
-void Channel4::SetCSMKey(bool on, bool hold)
+void Channel4::SetCSMKey(bool on)
 {
 	UpdatePM();
 	for (int i=0; i<4; i++)
-		op[i].SetCSMKey(on, hold);
+		op[i].SetKey(Operator::keycsm, on);
+}
+
+//	[FmGenEngine] 追加。CSM の間、OPN のチップは TL を出力に足さない
+void Channel4::SetCSM(bool on)
+{
+	for (int i=0; i<4; i++)
+		op[i].SetCSM(on);
 }
 
 //	アルゴリズムを設定
@@ -820,7 +617,6 @@ inline ISample Channel4::CalcAll(uint noise)
 
 	ISample pm1 = op[0].Out(), pc1 = op[1].Out();
 	ISample m1 = op[0].CalcFB<lfo>(fb);
-	op[0].UpdateKey();
 	ISample c1, m2;
 	int mod;			// C2 への入力
 	switch (algo_)

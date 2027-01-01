@@ -148,9 +148,9 @@ public:
     }
     double phase() const override { return op().pg_count_ / double(1 << 29); }
     double phaseWrap() const override { return 8; }
-    int eg() const override { return op().eg_last_; }       // このサンプルの出力に使った値
-    int egRate() const override { return op().eg_rate_; }
-    double amDb() const override { return op().ams_[m_chip.chip.GetAM(op().amlast_)] / 8. * 96 / 1024; }
+    int eg() const override { return op().eg_level_; }       // このサンプルの出力に使った値
+    int egRate() const override { return op().GetRate(op().eg_phase_); }
+    double amDb() const override { return op().GetAM() / 8. * 96 / 1024; }
     int tl() const override { return op().tl_; }
     int status() override { return m_chip.ReadStatus(); }
     void advanceLfo(int samples) override { m_chip.ClockLFO(samples); }
@@ -847,13 +847,15 @@ void ramp()
         auto run = [&](int n, bool compare) {
             while (n-- > 0)
             {
+                // 書いた値は、fmgen の方が早く効く
+                const int eg = s[0]->eg();
                 for (auto& x : s) x->step();
                 std::rotate(recent, recent + 1, recent + 7);
                 recent[6] = s[2]->eg();
                 const auto range = std::minmax_element(recent, recent + 7);
                 count += compare;
                 bad += compare && (s[0]->out != s[1]->out || s[0]->outRight != s[1]->outRight
-                    || s[0]->tl() != s[2]->tl() || s[0]->eg() < *range.first - 16 || s[0]->eg() > *range.second + 16);
+                    || s[0]->tl() != s[2]->tl() || eg < *range.first - 16 || eg > *range.second + 16);
             }
         };
         for (int i = 0x60; i < 0x80; i++) all(i, 0x7f);
@@ -1282,17 +1284,18 @@ struct NukedPair
         int when = 0;
         if (a == 0x08)
             when = 2;
-        else if (a == 0x14)
+        else if (a == 0x14 || a == 0x28)
             when = 1;
         else if (a >= 0x40)
-            when = gChip == ChipType::OPM;
+            when = 1 + (gChip == ChipType::OPM);
         // OPP の DT2 は、同じ番地の D2R より 1 サンプル遅い
         if (gChip == ChipType::OPP && a == 0xd8)
         {
-            if (at == 0)
+            if (at == 1)
                 d->write(a, (v & 0x3f) | (dt2 & 0xc0));
-            dt2 = v;
-            when = 1;
+            when = 2;
+            if (at == when)
+                dt2 = v;
         }
         if (at == when)
             d->write(a, v);
@@ -1385,10 +1388,8 @@ void nukedEnvelope()
             if (b)
                 verbose("     エンベロープ 種 %u: %d / %zu サンプル、%s\n", seed, b, p.eg[0].size(), at.c_str());
         }
-        // CSM の鍵と、レジスタの鍵かタイマーの書き込みが同じサンプルに重なると、fmgen は鳴らし直す。
-        // チップは重なりを 1 つの鍵として見る
         judge(csm ? "M13" : "M19", csm ? "CSM を混ぜたエンベロープの軌跡 (Nuked-OPM と)" : "エンベロープの軌跡 (乱数の書き込み、Nuked-OPM と)",
-              bad * 100. / total, csm ? 0.5 : 0, "%", "%zu サンプルのうち %d、%d 曲", total, bad, songs);
+              bad * 100. / total, 0, "%", "%zu サンプルのうち %d、%d 曲", total, bad, songs);
     }
 
     // 遅い減衰。減衰量が 1 増えるごとの間隔の列が、一巡 (8 回の時計で 4〜7 増える) を越えて続くか

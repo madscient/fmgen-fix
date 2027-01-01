@@ -25,11 +25,9 @@ OPNBB::OPNBB() : OPNB() {}
 void OPNBB::SetReg(uint addr, uint data)
 {
     addr &= 0x1ff;
-    if (addr == 0x29) {
-        // OPNB は case 0x29: break で reg29 への書き込みを無視するが、
-        // OPNBB (YM2610B) は正しく reg29 を更新する。
-        // reg29 は OPNABase の protected メンバとして派生クラスから参照可能。
-        reg29 = data;
+    if (addr == 0x28) {
+        // OPNB (YM2610) と違い、CH1 と CH4 の鍵も受ける
+        OPNABase::SetReg(addr, data);
     } else {
         OPNB::SetReg(addr, data);
     }
@@ -43,7 +41,6 @@ OPN2::OPN2()
 {
     memset(fnum,  0, sizeof(fnum));
     memset(fnum3, 0, sizeof(fnum3));
-    memset(fnum2, 0, sizeof(fnum2));
 
     // OPN 同様、全チャンネルに chip と動作モード (typeN) を設定する。
     // Reset() → Channel4::Reset() → Operator::Reset() → Chip::GetRatio()
@@ -83,6 +80,7 @@ bool OPN2::SetRate(uint c, uint r, bool /*ipflag*/)
 
 void OPN2::Reset()
 {
+    fnum2[0] = fnum2[1] = 0;
     for (int i = 0x20; i < 0x28; i++) SetReg(i, 0);
     for (int i = 0x30; i < 0xc0; i++) SetReg(i, 0);
     for (int i = 0x130; i < 0x1c0; i++) SetReg(i, 0);
@@ -91,8 +89,11 @@ void OPN2::Reset()
     dacout = 0;
 
     OPNBase::Reset();
-    for (int i = 0; i < 6; i++)
+    lfo = OPNLFO();
+    for (int i = 0; i < 6; i++) {
+        pan[i] = 3;
         ch[i].Reset();
+    }
 }
 
 void OPN2::SetStatus(uint bits)
@@ -126,6 +127,16 @@ void OPN2::SetReg(uint addr, uint data)
 
     switch (addr & ~0x100u)
     {
+    // テスト。bit3 の間、位相を 0 に戻し続ける
+    case 0x21:
+        if (!port1) chip.SetPGHold((data & 0x08) != 0);
+        break;
+
+    // LFO
+    case 0x22:
+        if (!port1) lfo.SetControl(data);
+        break;
+
     // タイマー (port0 のみ)
     case 0x24: case 0x25:
         if (!port1) SetTimerA(addr, data);
@@ -134,7 +145,7 @@ void OPN2::SetReg(uint addr, uint data)
         if (!port1) SetTimerB(data);
         break;
     case 0x27:
-        if (!port1) SetTimerControl(data);
+        if (!port1) SetMode(data);
         break;
 
     // Key On/Off
@@ -148,7 +159,7 @@ void OPN2::SetReg(uint addr, uint data)
     // DAC (port0 のみ)
     case 0x2a:
         if (!port1)
-            dacout = (static_cast<int>(data) - 0x80) << 6;
+            dacout = (static_cast<int>(data) - 0x80) * 2;
         break;
     case 0x2b:
         if (!port1)
@@ -162,24 +173,24 @@ void OPN2::SetReg(uint addr, uint data)
     // F-Number 下位
     case 0xa0: case 0xa1: case 0xa2:
         if (c < 3) {
-            fnum[c + base] = data + fnum2[c + base] * 0x100;
+            fnum[c + base] = data + fnum2[0] * 0x100;
             ch[c + base].SetFNum(fnum[c + base]);
         }
         break;
     // F-Number 上位
     case 0xa4: case 0xa5: case 0xa6:
         if (c < 3)
-            fnum2[c + base] = static_cast<uint8>(data);
+            fnum2[0] = static_cast<uint8>(data);
         break;
 
     // CSM 効果音モード F-Number (port0 のみ)
     case 0xa8: case 0xa9: case 0xaa:
         if (!port1 && c < 3)
-            fnum3[c] = data + fnum2[c + 6] * 0x100;
+            fnum3[c] = data + fnum2[1] * 0x100;
         break;
     case 0xac: case 0xad: case 0xae:
         if (!port1 && c < 3)
-            fnum2[c + 6] = static_cast<uint8>(data);
+            fnum2[1] = static_cast<uint8>(data);
         break;
 
     // FB / Algorithm
@@ -192,17 +203,16 @@ void OPN2::SetReg(uint addr, uint data)
 
     // PAN / LFO sensitivity
     case 0xb4: case 0xb5: case 0xb6:
-        if (c < 3)
+        if (c < 3) {
+            pan[c + base] = (data >> 6) & 3;
             ch[c + base].SetMS(data);
+        }
         break;
 
     // オペレータパラメータ
     default:
-        if (c < 3) {
-            if ((addr & 0xf0) == 0x60)
-                data &= 0x1f;
+        if (c < 3)
             OPNBase::SetParameter(&ch[c + base], addr, data);
-        }
         break;
     }
 }
@@ -211,15 +221,10 @@ void OPN2::Mix(Sample* buffer, int nsamples)
 {
     // F-Number セット (CSM 効果音モード対応)
     for (int i = 0; i < 6; i++) {
-        if (i == 2 && (regtc & 0xc0)) {
-            ch[2].op[0].SetFNum(fnum3[1]);
-            ch[2].op[1].SetFNum(fnum3[2]);
-            ch[2].op[2].SetFNum(fnum3[0]);
-            ch[2].op[3].SetFNum(fnum[2]);
-        } else {
+        if (i != 2)
             ch[i].SetFNum(fnum[i]);
-        }
     }
+    SetCh3FNum(fnum[2], fnum3);
 
     // CSM の鍵が変わる所で区切る
     for (int n; nsamples > 0; buffer += n * 2, nsamples -= n) {
@@ -229,51 +234,46 @@ void OPN2::Mix(Sample* buffer, int nsamples)
     }
 }
 
+// チップはチャンネルごとに、オペレータを 9 ビットに切って S1・S3・S2・S4 の順に足し、足すたびに
+// 9 ビットに収める。DAC は 9 ビットで、6 チャンネルを順に出すので、チャンネルの和は頭打ちにならない。
+// YM2612 の DAC にある、0 をまたぐ所の段差は再現していない (YM3438 には無い)
 void OPN2::MixBlock(Sample* buffer, int nsamples)
 {
-#define OPN2_IStoSample(s) ((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
-
-    // アクティブチャンネル判定 (DAC 有効時は ch[5]=CH6 を FM として使わない)
     int act = 0;
-    const int fm_chs = dacen ? 5 : 6;
-    for (int i = 0; i < fm_chs; i++)
+    for (int i = 0; i < 6; i++)
         act |= ch[i].Prepare() << (i * 2);
 
-    Sample* limit = buffer + nsamples * 2;
-
-    if (dacen) {
-        // DAC モード: CH6 を DAC 出力で置き換え
-        for (Sample* dest = buffer; dest < limit; dest += 2) {
-            ISample s = 0;
-            chip.Clock();
-            if (act & 0x001) s  = ch[0].Calc();
-            if (act & 0x004) s += ch[1].Calc();
-            if (act & 0x010) s += ch[2].Calc();
-            if (act & 0x040) s += ch[3].Calc();
-            if (act & 0x100) s += ch[4].Calc();
-            ISample fm  = OPN2_IStoSample(s);
-            ISample dac = OPN2_IStoSample(dacout);
-            StoreSample(dest[0], fm + dac);
-            StoreSample(dest[1], fm + dac);
-        }
-    } else if (act) {
-        for (Sample* dest = buffer; dest < limit; dest += 2) {
-            ISample s = 0;
-            chip.Clock();
-            if (act & 0x001) s  = ch[0].Calc();
-            if (act & 0x004) s += ch[1].Calc();
-            if (act & 0x010) s += ch[2].Calc();
-            if (act & 0x040) s += ch[3].Calc();
-            if (act & 0x100) s += ch[4].Calc();
-            if (act & 0x400) s += ch[5].Calc();
-            s = OPN2_IStoSample(s);
-            StoreSample(dest[0], s);
-            StoreSample(dest[1], s);
-        }
-    } else {
-        chip.Skip(nsamples);
+    if (!(act & 0x555) && !dacen) {
+        ClockLFO(chip.Skip(nsamples));
+        return;
     }
-#undef OPN2_IStoSample
+
+    Sample* limit = buffer + nsamples * 2;
+    for (Sample* dest = buffer; dest < limit; dest += 2) {
+        chip.Clock();
+        ClockLFO(chip.GetTicks());
+
+        ISample l = 0, r = 0;
+        for (int i = 0; i < 6; i++) {
+            ISample s = 0;
+            const int a = act >> (i * 2);
+            if (a & 1) {
+                a & 2 ? ch[i].CalcL() : ch[i].Calc();
+                s = ch[i].OutM1() >> 5;
+                s = Limit(s + (ch[i].OutM2() >> 5), 255, -256);
+                s = Limit(s + (ch[i].OutC1() >> 5), 255, -256);
+                s = Limit(s + (ch[i].OutC2() >> 5), 255, -256);
+            }
+            // DAC モードでは、CH6 の音だけが DAC の値に置き換わる。中の計算は進み続ける
+            if (i == 5 && dacen)
+                s = dacout;
+            if (pan[i] & 2) l += s;
+            if (pan[i] & 1) r += s;
+        }
+        // 9 ビットを、ほかのチップと同じ大きさに戻す
+        StoreSample(dest[0], (l * fmvolume) >> 9);
+        StoreSample(dest[1], (r * fmvolume) >> 9);
+    }
 }
 
 }  // namespace FM

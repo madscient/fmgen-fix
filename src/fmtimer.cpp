@@ -141,7 +141,7 @@ void Timer::SetTimerInMix(bool on)
 //
 int Timer::BeginBlock(int nsamples)
 {
-	csm_key_ = csm_pending_;
+	csm_key_ = csm_pending_ && IsCSM();
 	csm_pending_ = false;
 	if (csm_key_)
 		return 1;

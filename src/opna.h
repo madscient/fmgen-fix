@@ -9,6 +9,7 @@
 
 #include "fmgen.h"
 #include "fmtimer.h"
+#include "opnlfo.h"
 #include "psg.h"
 
 // ---------------------------------------------------------------------------
@@ -103,6 +104,10 @@ namespace FM
 		// [FmGenEngine] 追加。CSM は 27h の bit7-6 が 10 のときだけ
 		bool	IsCSM() { return (regtc & 0xc0) == 0x80; }
 		int		BeginFMBlock(int nsamples);
+		// [FmGenEngine] 追加
+		void	SetMode(uint data);
+		void	SetCh3FNum(uint fn, const uint* fn3);
+		void	ClockLFO(uint ticks);
 
 		int		fmvolume = 0;
 		
@@ -112,10 +117,8 @@ namespace FM
 		uint	ssgrate = 0;			// [FmGenEngine] 追加。SSG の合成レート。0 なら psgrate と同じ
 		uint	status = 0;
 		Channel4* csmch = 0;
-		
+		OPNLFO	lfo;				// [FmGenEngine] 追加。OPNA/B/2 用
 
-		static  uint32 lfotable[8];
-	
 	private:
 		uint8	prescale = 0;
 		
@@ -173,14 +176,10 @@ namespace FM
 		void	FMMix(Sample* buffer, int nsamples);
 		void	FMMixBlock(Sample* buffer, int nsamples);	// [FmGenEngine] 追加
 		void 	Mix6(Sample* buffer, int nsamples, int activech);
-		
-		void	MixSubS(int activech, ISample**);
-		void	MixSubSL(int activech, ISample**);
 
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
 		void	UpdateStatus();
-		void	LFO();
 
 		void	DecodeADPCMB();
 		void	ADPCMBMix(Sample* dest, uint count);
@@ -196,17 +195,16 @@ namespace FM
 
 	// FM 音源関係
 		uint8	pan[6] = {};
-		uint8	fnum2[9] = {};
-		
-		uint8	reg22 = 0;
+		// [FmGenEngine] チップは F-Number の上位とブロックを、A4h-A6h (1A4h-1A6h も) に 1 つ、
+		// ACh-AEh に 1 つだけ覚える
+		uint8	fnum2[2] = {};
+		ISample	left_ = 0, right_ = 0;	// [FmGenEngine] 追加。次のサンプルに回る分
+
 		uint	reg29 = 0;		// OPNA only?
 		
 		uint	stmask = 0;
 		uint	statusnext = 0;
 
-		uint32	lfocount = 0;
-		uint32	lfodcount = 0;
-		
 		uint	fnum[6] = {};
 		uint	fnum3[3] = {};
 		
@@ -245,9 +243,6 @@ namespace FM
 
 		Channel4 ch[6];
 
-		static void	BuildLFOTable();
-		static int amtable[FM_LFOENTS];
-		static int pmtable[FM_LFOENTS];
 		static int32 tltable[FM_TLENTS+FM_TLPOS];
 		static bool	tablehasmade;
 	};
@@ -288,7 +283,7 @@ namespace FM
 		
 		uint	fnum[3] = {};
 		uint	fnum3[3] = {};
-		uint8	fnum2[6] = {};
+		uint8	fnum2[2] = {};	// [FmGenEngine] OPNABase の fnum2 を参照
 		
 		Channel4 ch[3];
 	};
@@ -455,11 +450,12 @@ namespace FM
 		// fnum[0-2]=port0(CH1-3), fnum[3-5]=port1(CH4-6)
 		uint	fnum[6] = {};
 		uint	fnum3[3] = {};
-		uint8	fnum2[9] = {};	// F-Number 上位バイト (fnum2[6-8] は fnum3 用)
-		
+		uint8	fnum2[2] = {};	// F-Number 上位バイト (OPNABase の fnum2 を参照)
+		uint8	pan[6] = {};
+
 		// DAC チャンネル (YM2612 固有)
 		bool	dacen = false;		// 0x2B bit7: DAC 有効フラグ
-		int		dacout = 0;		// 0x2A: DAC 出力値 (符号付き、スケール済み)
+		int		dacout = 0;		// 0x2A: DAC 出力値 (符号付き、9 ビット)
 		
 		Channel4 ch[6];	// FM 6ch
 	};

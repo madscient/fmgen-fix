@@ -14,10 +14,6 @@
 #define BUILD_OPNB
 
 
-//	TOFIX:
-//	 OPN ch3 が常にPrepareの対象となってしまう障害
-
-
 // ---------------------------------------------------------------------------
 //	[FmGenEngine] この位置にあった NO_BITTYPE_EMULATION (ADPCM データの格納方式の
 //	違い (8bit/1bit) をエミュレートしない) の切り替えを削除し、常にエミュレート
@@ -34,8 +30,6 @@ namespace FM
 //	OPNBase
 
 #if defined(BUILD_OPN) || defined(BUILD_OPNA) || defined (BUILD_OPNB)
-
-uint32	OPNBase::lfotable[8];			// OPNA/B 用
 
 OPNBase::OPNBase()
 {
@@ -65,7 +59,7 @@ void OPNBase::SetParameter(Channel4* ch, uint addr, uint data)
 			break;
 			
 		case 4: // 40-4E TL
-			op->SetTL(data & 0x7f, (regtc & 0x80) && (csmch == ch));
+			op->SetTL(data & 0x7f);
 			break;
 			
 		case 5: // 50-5E KS/AR
@@ -107,7 +101,6 @@ void OPNBase::Reset()
 void OPNBase::SetPrescaler(uint p)
 {
 	static const char table[3][2] = { { 6, 4 }, { 3, 2 }, { 2, 1 } };
-	static const uint8 table2[8] = { 108,  77,  71,  67,  62,  44,  8,  5 };
 	// 512
 	if (prescale != p)
 	{
@@ -126,11 +119,6 @@ void OPNBase::SetPrescaler(uint p)
 //		MakeTimeTable(ratio);
 		chip.SetRatio(ratio);
 		psg.SetClock(clock / table[p][1], ssgrate ? ssgrate : psgrate);	// [FmGenEngine] ssgrate を追加
-
-		for (int i=0; i<8; i++)
-		{
-			lfotable[i] = (ratio << (2+FM_LFOCBITS-FM_RATIOBITS)) / table2[i];
-		}
 	}
 }
 
@@ -154,14 +142,38 @@ void OPNBase::SetVolumeFM(int db)
 }
 
 //	[FmGenEngine] 追加。次の区間の長さを決め、CSM の鍵を動かす
-//	OPN 系では、CSM の鍵だけで鳴り始めたサンプルでは EG が進まない。AR が最大の音だけが鳴る
 int OPNBase::BeginFMBlock(int nsamples)
 {
 	bool held = IsCSMKey();
 	int n = BeginBlock(nsamples);
 	if (held || IsCSMKey())
-		csmch->SetCSMKey(IsCSMKey(), true);
+		csmch->SetCSMKey(IsCSMKey());
 	return n;
+}
+
+//	[FmGenEngine] 追加。27h
+void OPNBase::SetMode(uint data)
+{
+	SetTimerControl(data);
+	csmch->SetCSM(IsCSM());
+}
+
+//	[FmGenEngine] 追加。CH3 の F-Number。効果音モードと CSM では、オペレータごとに違う
+void OPNBase::SetCh3FNum(uint fn, const uint* fn3)
+{
+	bool special = (regtc & 0xc0) != 0;
+	csmch->op[0].SetFNum(special ? fn3[1] : fn);
+	csmch->op[1].SetFNum(special ? fn3[2] : fn);
+	csmch->op[2].SetFNum(special ? fn3[0] : fn);
+	csmch->op[3].SetFNum(fn);
+}
+
+//	[FmGenEngine] 追加
+void OPNBase::ClockLFO(uint ticks)
+{
+	for (; ticks>0; ticks--)
+		lfo.Clock();
+	chip.SetLFO(lfo.GetPM(), lfo.GetAM());
 }
 
 #endif // defined(BUILD_OPN) || defined(BUILD_OPNA) || defined (BUILD_OPNB)
@@ -212,6 +224,7 @@ bool OPN::SetRate(uint c, uint r, bool)
 void OPN::Reset()
 {
 	int i;
+	fnum2[0] = fnum2[1] = 0;	// [FmGenEngine] 追加
 	for (i=0x20; i<0x28; i++) SetReg(i, 0);
 	for (i=0x30; i<0xc0; i++) SetReg(i, 0);
 	OPNBase::Reset();
@@ -246,6 +259,10 @@ void OPN::SetReg(uint addr, uint data)
 		psg.SetReg(addr, data);
 		break;
 
+	case 0x21:		// [FmGenEngine] 追加。bit3 の間、位相を 0 に戻し続ける
+		chip.SetPGHold((data & 0x08) != 0);
+		break;
+
 	case 0x24: case 0x25:
 		SetTimerA(addr, data);
 		break;
@@ -255,9 +272,9 @@ void OPN::SetReg(uint addr, uint data)
 		break;
 
 	case 0x27:
-		SetTimerControl(data);
+		SetMode(data);
 		break;
-	
+
 	case 0x28:		// Key On/Off
 		if ((data & 3) < 3)
 			ch[data & 3].KeyControl(data >> 4);
@@ -269,19 +286,19 @@ void OPN::SetReg(uint addr, uint data)
 
 	// F-Number
 	case 0xa0: case 0xa1: case 0xa2:
-		fnum[c] = data + fnum2[c] * 0x100; 
+		fnum[c] = data + fnum2[0] * 0x100;
 		break;
-	
+
 	case 0xa4: case 0xa5: case 0xa6:
-		fnum2[c] = uint8(data);
+		fnum2[0] = uint8(data);
 		break;
 
 	case 0xa8: case 0xa9: case 0xaa:
-		fnum3[c] = data + fnum2[c+3] * 0x100; 
+		fnum3[c] = data + fnum2[1] * 0x100;
 		break;
-	
+
 	case 0xac: case 0xad: case 0xae:
-		fnum2[c+3] = uint8(data);
+		fnum2[1] = uint8(data);
 		break;
 	
 	case 0xb0:	case 0xb1:  case 0xb2:
@@ -344,16 +361,8 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 	// Set F-Number
 	ch[0].SetFNum(fnum[0]);
 	ch[1].SetFNum(fnum[1]);
-	if (!(regtc & 0xc0))
-		ch[2].SetFNum(fnum[2]);
-	else
-	{	// 効果音
-		ch[2].op[0].SetFNum(fnum3[1]);
-		ch[2].op[1].SetFNum(fnum3[2]);
-		ch[2].op[2].SetFNum(fnum3[0]);
-		ch[2].op[3].SetFNum(fnum[2]);
-	}
-	
+	SetCh3FNum(fnum[2], fnum3);
+
 	// [FmGenEngine] CSM の鍵が変わる所で区切る
 	for (int n; nsamples > 0; fm += n * 2, nsamples -= n)
 	{
@@ -365,7 +374,7 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 
 void OPN::MixBlock(Sample* fm, int nsamples)
 {
-#define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
+#define IStoSample(s)	((RoundToDAC(s) * fmvolume) >> 14)	// [FmGenEngine] DAC (YM3014) の形にする
 
 	int actch = (((ch[2].Prepare() << 2) | ch[1].Prepare()) << 2) | ch[0].Prepare();
 	if (actch & 0x15)
@@ -396,9 +405,6 @@ void OPN::MixBlock(Sample* fm, int nsamples)
 
 #if defined(BUILD_OPNA) || defined(BUILD_OPNB)
 
-int OPNABase::amtable[FM_LFOENTS] = { -1, };
-int OPNABase::pmtable[FM_LFOENTS];
-
 int32 OPNABase::tltable[FM_TLENTS+FM_TLPOS];
 bool OPNABase::tablehasmade = false;
 
@@ -415,7 +421,6 @@ OPNABase::OPNABase()
 	granuality = 4;	// [FmGenEngine] 追加。control2 = 0 (x1) に合わせる
 
 	MakeTable2();
-	BuildLFOTable();
 	for (int i=0; i<6; i++)
 	{
 		ch[i].SetChip(&chip);
@@ -466,6 +471,7 @@ void OPNABase::Reset()
 	int i;
 	
 	OPNBase::Reset();
+	fnum2[0] = fnum2[1] = 0;	// [FmGenEngine] 追加
 	for (i=0x20; i<0x28; i++) SetReg(i, 0);
 	for (i=0x30; i<0xc0; i++) SetReg(i, 0);
 	for (i=0x130; i<0x1c0; i++) SetReg(i, 0);
@@ -476,13 +482,14 @@ void OPNABase::Reset()
 		pan[i] = 3;
 		ch[i].Reset();
 	}
-	
+	lfo = OPNLFO();				// [FmGenEngine] 追加
+	left_ = right_ = 0;
+
 	stmask = ~0x1c;
 	statusnext = 0;
 	memaddr = 0;
 	adpcmd = 127;
 	adpcmx = 0;
-	lfocount = 0;
 	adpcmplay = false;
 	adplc = 0;
 	adpld = 0x100;
@@ -503,8 +510,6 @@ bool OPNABase::SetRate(uint c, uint r, bool)
 	adpld = deltan * adplbase >> 16;      
 		
 	RebuildTimeTable();
-
-	lfodcount = reg22 & 0x08 ? lfotable[reg22 & 7] : 0;
 	return true;
 }
 
@@ -529,8 +534,6 @@ void OPNABase::SetReg(uint addr, uint data)
 	int	c = addr & 3;
 	switch (addr)
 	{
-		uint modified;
-
 	// Timer -----------------------------------------------------------------
 		case 0x24: case 0x25:
 			SetTimerA(addr, data);
@@ -541,8 +544,13 @@ void OPNABase::SetReg(uint addr, uint data)
 			break;
 
 		case 0x27:
-			SetTimerControl(data);
+			SetMode(data);
 			break;
+
+	// Test ------------------------------------------------------------------
+	case 0x21:		// [FmGenEngine] 追加。bit3 の間、位相を 0 に戻し続ける
+		chip.SetPGHold((data & 0x08) != 0);
+		break;
 
 	// Misc ------------------------------------------------------------------
 	case 0x28:		// Key On/Off
@@ -568,22 +576,21 @@ void OPNABase::SetReg(uint addr, uint data)
 	case 0x1a0:	case 0x1a1: case 0x1a2:
 		c += 3;
 	case 0xa0:	case 0xa1: case 0xa2:
-		fnum[c] = data + fnum2[c] * 0x100;
+		fnum[c] = data + fnum2[0] * 0x100;
 		ch[c].SetFNum(fnum[c]);
 		break;
 
 	case 0x1a4:	case 0x1a5: case 0x1a6:
-		c += 3;
 	case 0xa4 : case 0xa5: case 0xa6:
-		fnum2[c] = uint8(data);
+		fnum2[0] = uint8(data);
 		break;
 
 	case 0xa8:	case 0xa9: case 0xaa:
-		fnum3[c] = data + fnum2[c+6] * 0x100;
+		fnum3[c] = data + fnum2[1] * 0x100;
 		break;
 
 	case 0xac : case 0xad: case 0xae:
-		fnum2[c+6] = uint8(data);
+		fnum2[1] = uint8(data);
 		break;
 		
 	// Algorithm -------------------------------------------------------------
@@ -604,11 +611,7 @@ void OPNABase::SetReg(uint addr, uint data)
 
 	// LFO -------------------------------------------------------------------
 	case 0x22:
-		modified = reg22 ^ data;
-		reg22 = data;
-		if (modified & 0x8)
-			lfocount = 0;
-		lfodcount = reg22 & 8 ? lfotable[reg22 & 7] : 0;
+		lfo.SetControl(data);
 		break;
 
 	// PSG -------------------------------------------------------------------
@@ -1038,119 +1041,64 @@ void OPNABase::FMMix(Sample* buffer, int nsamples)
 
 void OPNABase::FMMixBlock(Sample* buffer, int nsamples)
 {
-	if (fmvolume > 0)
-	{
-		// 準備
-		// Set F-Number
-		if (!(regtc & 0xc0))
-			csmch->SetFNum(fnum[csmch-ch]);
-		else
-		{
-			// 効果音モード
-			csmch->op[0].SetFNum(fnum3[1]);	csmch->op[1].SetFNum(fnum3[2]);
-			csmch->op[2].SetFNum(fnum3[0]);	csmch->op[3].SetFNum(fnum[2]);
-		}
-		
-		int act = (((ch[2].Prepare() << 2) | ch[1].Prepare()) << 2) | ch[0].Prepare();
-		if (reg29 & 0x80)
-			act |= (ch[3].Prepare() | ((ch[4].Prepare() | (ch[5].Prepare() << 2)) << 2)) << 6;
-		if (!(reg22 & 0x08))
-			act &= 0x555;
+	// 準備
+	// Set F-Number
+	SetCh3FNum(fnum[2], fnum3);
 
-		if (act & 0x555)
-		{
-			Mix6(buffer, nsamples, act);
-		}
-		else
-			chip.Skip(nsamples);	// [FmGenEngine] 追加
-	}
-}
+	int act = (((ch[2].Prepare() << 2) | ch[1].Prepare()) << 2) | ch[0].Prepare();
+	if (reg29 & 0x80)
+		act |= (ch[3].Prepare() | ((ch[4].Prepare() | (ch[5].Prepare() << 2)) << 2)) << 6;
 
-// ---------------------------------------------------------------------------
-
-void OPNABase::MixSubSL(int activech, ISample** dest)
-{
-	if (activech & 0x001) (*dest[0]  = ch[0].CalcL());
-	if (activech & 0x004) (*dest[1] += ch[1].CalcL());
-	if (activech & 0x010) (*dest[2] += ch[2].CalcL());
-	if (activech & 0x040) (*dest[3] += ch[3].CalcL());
-	if (activech & 0x100) (*dest[4] += ch[4].CalcL());
-	if (activech & 0x400) (*dest[5] += ch[5].CalcL());
-}
-
-inline void OPNABase::MixSubS(int activech, ISample** dest)
-{
-	if (activech & 0x001) (*dest[0]  = ch[0].Calc());
-	if (activech & 0x004) (*dest[1] += ch[1].Calc());
-	if (activech & 0x010) (*dest[2] += ch[2].Calc());
-	if (activech & 0x040) (*dest[3] += ch[3].Calc());
-	if (activech & 0x100) (*dest[4] += ch[4].Calc());
-	if (activech & 0x400) (*dest[5] += ch[5].Calc());
-}
-
-// ---------------------------------------------------------------------------
-
-void OPNABase::BuildLFOTable()
-{
-	if (amtable[0] == -1)
-	{
-		for (int c=0; c<256; c++)
-		{
-			int v;
-			if (c < 0x40)		v = c * 2 + 0x80;
-			else if (c < 0xc0)	v = 0x7f - (c - 0x40) * 2 + 0x80;
-			else				v = (c - 0xc0) * 2;
-			pmtable[c] = c;
-
-			if (c < 0x80)		v = 0xff - c * 2;
-			else				v = (c - 0x80) * 2;
-			amtable[c] = v & ~3;
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-
-inline void OPNABase::LFO()
-{
-//	LOG3("%4d - %8d, %8d\n", c, lfocount, lfodcount);
-
-//	Operator::SetPML(pmtable[(lfocount >> (FM_LFOCBITS+1)) & 0xff]);
-//	Operator::SetAML(amtable[(lfocount >> (FM_LFOCBITS+1)) & 0xff]);
-	chip.SetPML(pmtable[(lfocount >> (FM_LFOCBITS+1)) & 0xff]);
-	chip.SetAML(amtable[(lfocount >> (FM_LFOCBITS+1)) & 0xff]);
-	lfocount += lfodcount;
+	if (act & 0x555)
+		Mix6(buffer, nsamples, act);
+	else
+		ClockLFO(chip.Skip(nsamples));	// [FmGenEngine] 追加
 }
 
 // ---------------------------------------------------------------------------
 //	合成
+//	[FmGenEngine] チップは 24 個のオペレータを S1・S3・S2・S4 の順に、それぞれチャンネル 1 から、
+//	下の 1 ビットを捨てて足していく。左右は半サンプルずれていて、和を区切る位置は、左が 6 番目
+//	(チャンネル 6 の S1) の手前、右が 18 番目 (チャンネル 6 の S2) の手前になる。区切りより
+//	後ろの分は、次のサンプルに入る
 //
-#define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
-
 void OPNABase::Mix6(Sample* buffer, int nsamples, int activech)
 {
-	// Mix
-	ISample ibuf[4];
-	ISample* idest[6];
-	idest[0] = &ibuf[pan[0]];
-	idest[1] = &ibuf[pan[1]];
-	idest[2] = &ibuf[pan[2]];
-	idest[3] = &ibuf[pan[3]];
-	idest[4] = &ibuf[pan[4]];
-	idest[5] = &ibuf[pan[5]];
+	// 1 ビット捨てた分を、音量で戻す
+#define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 13)
 
 	Sample* limit = buffer + nsamples * 2;
 	for (Sample* dest = buffer; dest < limit; dest+=2)
 	{
-		ibuf[1] = ibuf[2] = ibuf[3] = 0;
-		chip.Clock();	// [FmGenEngine] 追加
-		if (activech & 0xaaa)
-			LFO(), MixSubSL(activech, idest);
-		else
-			MixSubS(activech, idest);
-		StoreSample(dest[0], IStoSample(ibuf[2] + ibuf[3]));
-		StoreSample(dest[1], IStoSample(ibuf[1] + ibuf[3]));
+		chip.Clock();
+		ClockLFO(chip.GetTicks());
+
+		ISample l = left_, r = right_;
+		left_ = right_ = 0;
+		for (int i=0; i<6; i++)
+		{
+			int act = activech >> (i * 2);
+			if (!(act & 1))
+				continue;
+			act & 2 ? ch[i].CalcL() : ch[i].Calc();
+			ISample s1 = ch[i].OutM1() >> 1, s2 = ch[i].OutC1() >> 1;
+			ISample s3 = ch[i].OutM2() >> 1, s4 = ch[i].OutC2() >> 1;
+			if (pan[i] & 2)
+			{
+				(i == 5 ? left_ : l) += s1;
+				left_ += s3 + s2 + s4;
+			}
+			if (pan[i] & 1)
+			{
+				r += s1 + s3;
+				(i == 5 ? right_ : r) += s2;
+				right_ += s4;
+			}
+		}
+		StoreSample(dest[0], IStoSample(l));
+		StoreSample(dest[1], IStoSample(r));
 	}
+#undef IStoSample
 }
 
 #endif // defined(BUILD_OPNA) || defined(BUILD_OPNB)
@@ -1616,7 +1564,12 @@ void OPNB::SetReg(uint addr, uint data)
 	case 0x29:
 	case 0x2d: case 0x2e: case 0x2f:
 		break;
-	
+
+	case 0x28:			// [FmGenEngine] 追加。YM2610 は、CH1 と CH4 の鍵を受けない
+		if (data & 3)
+			OPNABase::SetReg(addr, data);
+		break;
+
 	// ADPCM A ---------------------------------------------------------------
 	case 0x100:			// DM/KEYON
 		if (!(data & 0x80))  // KEY ON

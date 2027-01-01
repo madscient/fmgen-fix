@@ -6,6 +6,7 @@ fmgen を直すときに使う、開発者向けの道具。音は出さない�
 |---|---|
 | `opm_cmp` | OPM・OPP・OPZ を ymfm と Nuked-OPM に標本ごとに比べ、違う項目を挙げる |
 | `opz_cmp` | OPZ を YM2414-LLE と 1 サンプルずつ比べる |
+| `opn_cmp` | OPN 系の FM を Nuked-OPN2・Nuked-OPNB と 1 サンプルずつ比べる |
 | `out_hash` | 全チップの出力をハッシュにし、変えたつもりのない所が変わっていないかを見る |
 
 ## ビルド
@@ -14,6 +15,7 @@ Windows だけ (fmgen の `headers.h` が `windows.h` を include するため)�
 比べる相手の [ymfm-fix](https://github.com/madscient/ymfm-fix) をこのリポジトリの隣に clone してあるときに作る。
 [NukedEngine](https://github.com/madscient/NukedEngine) も隣にあれば、その中の Nuked-OPM とも比べる。
 `opz_cmp` は、[YM2414-LLE](https://github.com/nukeykt/YM2414-LLE) が隣にあるときに作る。
+`opn_cmp` は、NukedEngine と [Nuked-OPNB](https://github.com/madscient/Nuked-OPNB) が両方とも隣にあるときに作る。
 
 ```sh
 cmake -S test -B test/build -A x64
@@ -27,6 +29,8 @@ Release でビルドする。Debug では、fmgen と ymfm の `assert` がダ�
 | `FMGEN_SRC_DIR` | このリポジトリの `src/` | 試験する fmgen。別の版の `src/` を渡すと、版どうしを比べられる |
 | `YMFM_SRC_DIR` | `../ymfm-fix/src` | 比べる相手の ymfm |
 | `NUKED_OPM_DIR` | `../NukedEngine/cores/opm` | 比べる相手の Nuked-OPM (`opm.c` と `opm.h`) |
+| `NUKED_OPN2_DIR` | `../NukedEngine/cores/opn2` | 比べる相手の Nuked-OPN2 (`ym3438.c` と `ym3438.h`) |
+| `NUKED_OPNB_DIR` | `../Nuked-OPNB` | 比べる相手の Nuked-OPNB (`opnb.c` と `opnb.h`) |
 | `OPZ_LLE_DIR` | `../YM2414-LLE` | 比べる相手の YM2414-LLE (`opz_lle.c` と `opz_lle.h`) |
 
 比べる相手のコードは、どれもこのリポジトリに入れない。
@@ -80,6 +84,24 @@ test/build/Release/opz_cmp --only song  # 組を選ぶ：wave alg pitch env slow
 - 模型が実チップと違うと分かっている所 (`08h` の bit4・bit5、TL の動きの止まり方、`38h` の bit2、左右の和の頭打ち) は、試験の中で
   実チップに合わせている。根拠は `doc/plan.md` の「実チップで測ったこと」
 - `rate` と `key` は模型を使わない。合成のレートの端数の扱いと、同じ時刻に離して鳴らしたときの動きを見る
+
+## opn_cmp
+
+```sh
+test/build/Release/opn_cmp OPN2             # OPN・OPNA・OPNB (YM2610)・OPNBB (YM2610B)・OPN2
+test/build/Release/opn_cmp OPN2 --only song # 組を選ぶ：pitch alg eg ssgeg lfo ch3 csm out dac song block key
+test/build/Release/opn_cmp OPN2 --only eg -v  # 最初に食い違った所も出す
+```
+
+- オペレータ 24 個の 14 ビットの出力と、左右の出力を、1 サンプルずつ全部比べる。正解は、OPN2 が Nuked-OPN2、ほかが Nuked-OPNB
+- Nuked-OPNB は YM2610 のもの。OPNA と OPN の FM が同じ計算をすることは、確かめていない。OPN の DAC の形の根拠も、
+  ymfm を読んだだけ
+- OPN2 の SSG-EG だけは、Nuked-OPNB を正解にする。Nuked-OPN2 1.0.12 は、モード A・B・E・F で、ダイショットから起こした模型と外れる
+- 書いた値が効き始めるサンプルは、チップではレジスタごとに違い、fmgen はどれも次の出力から効く。その差は試験の中で書く時刻を
+  ずらして消している。表は `timing()` にある
+- `block` と `key` は相手を使わない。まとめて合成した結果が 1 サンプルずつ合成した結果と同じか、サンプルを進めずに続けて書いた
+  鍵が効くかを見る
+- SSG・ADPCM・リズムは見ない
 
 ## out_hash
 

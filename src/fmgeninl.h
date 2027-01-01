@@ -18,8 +18,6 @@
 #define FM_OPSINBITS	10
 #define FM_OPSINENTS	(1 << FM_OPSINBITS)
 
-#define FM_EGCBITS		18			// eg の count のシフト値
-#define FM_LFOCBITS		14
 
 #ifdef FM_TUNEBUILD
  #define FM_PGBITS		2
@@ -28,8 +26,6 @@
  #define FM_PGBITS		9		
  #define FM_RATIOBITS	7			// 8-12 くらいまで？
 #endif
-
-#define FM_EGBITS		16
 
 //extern int paramcount[];
 //#define PARAMCHANGE(i) paramcount[i]++;
@@ -41,64 +37,38 @@ namespace FM
 // ---------------------------------------------------------------------------
 //	Operator
 //
-//	キーオン
-inline void Operator::KeyOn()
-{
-	if (eg_phase_ == off || eg_phase_ == release)
-	{
-		if (param_changed_)		// [FmGenEngine] 追加。今の音程の KSR でアタックの速さを決める
-			Prepare();
-		// [FmGenEngine] 追加。鍵が入るサンプルでは、減衰は進まない
-		if (type_ == typeM)
-			eg_level_ = eg_last_;
-		ssg_phase_ = -1;
-		ShiftPhase(attack);
-		EGUpdate();
-		pg_count_ = 0;
-	}
-}
-
-//	キーオフ
-inline void	Operator::KeyOff()
-{
-	// [FmGenEngine] 追加。離したサンプルでは、アタックは進まない
-	if (type_ == typeM && eg_phase_ == attack)
-	{
-		eg_level_ = eg_last_;
-		EGUpdate();
-	}
-	ShiftPhase(release);
-}
-
-//	[FmGenEngine] 追加。late_ なら、次のサンプルを計算した後に Channel4 が伝える
+//	[FmGenEngine] KeyOn と KeyOff を置き換えた
 inline void Operator::SetKey(uint key, bool on)
 {
-	UpdateKey();
-	keys_ = on ? keys_ | key : keys_ & ~key;
-	if (!late_)
-		UpdateKey();
+	key_work_ = 3;					// 遅れて伝わる鍵を、1 サンプルだけ入れて離すときに、いちばん長く掛かる
+	if (on)
+	{
+		again_ |= (released_ & key) != 0;
+		pressed_ |= key & ~keys_;
+		keys_ |= key;
+	}
+	else
+	{
+		released_ |= keys_ & key;
+		keys_ &= ~key;
+	}
 }
 
-//	[FmGenEngine] 追加。鍵の変化を EG に伝える
-inline void Operator::UpdateKey()
+//	[FmGenEngine] 追加
+inline void Operator::SetCSM(bool on)
 {
-	bool on = keys_ != 0;
-	if (keyon_ == on)
+	if (csm_ == on)
 		return;
-	keyon_ = on;
-	on ? KeyOn() : KeyOff();
-}
-
-inline void Operator::SetCSMKey(bool on, bool hold)
-{
-	eg_hold_ = hold && on && !keys_;
-	SetKey(keycsm, on);
+	csm_ = on;
+	param_changed_ = true;
 }
 
 //	オペレータは稼働中か？
+//	[FmGenEngine] 鍵の変化を見る所と、フィードバックの残りが消える所まで進める。鳴り終わった後も、
+//	鍵が入っていれば、SSG-EG を書くと鳴り出す
 inline int Operator::IsOn()
 {
-	return eg_phase_ != off || keyon_ != (keys_ != 0) || eg_last_ != eg_level_;
+	return eg_phase_ != off || key_work_ || IsSSGEG() || out_ || out2_;
 }
 
 //	Detune (0-7)
@@ -123,14 +93,10 @@ inline void Operator::SetMULTI(uint mul)
 }
 
 //	Total Level (0-127) (0.75dB step)
-inline void Operator::SetTL(uint tl, bool csm)
+inline void Operator::SetTL(uint tl)
 {
-	if (!csm)
-	{
-		tl_ = tl * 8, param_changed_ = true;
-		PARAMCHANGE(7);
-	}
-	tl_latch_ = tl * 8;
+	tl_ = tl * 8, param_changed_ = true;
+	PARAMCHANGE(7);
 }
 
 //	Attack Rate (0-63)
@@ -188,6 +154,7 @@ inline void Operator::SetSSGEC(uint ssgec)
 		ssg_type_ = ssgec; 
 	else
 		ssg_type_ = 0;
+	steady_ = false;			// [FmGenEngine] 追加
 }
 
 inline void Operator::SetAMON(bool amon)		
@@ -219,7 +186,8 @@ inline void Channel4::SetType(OpType type)
 {
 	for (int i=0; i<4; i++)
 		op[i].type_ = type;
-	op[0].late_ = type == typeM;	// [FmGenEngine] 追加
+	// [FmGenEngine] 追加。OPN の CSM の鍵は、4 つに同時に伝わる
+	op[0].late_ = type == typeM ? Operator::keyreg | Operator::keycsm : Operator::keyreg;
 }
 
 //	セルフ・フィードバックレートの設定 (0-7)
@@ -270,19 +238,18 @@ inline void StoreSample(Sample& dest, ISample data)
 		dest += data;
 }
 
-
-// ---------------------------------------------------------------------------
-//	AM のレベルを設定
-inline void Chip::SetAML(uint l)
+//	[FmGenEngine] 追加。DAC (YM3012・YM3014) に送る、指数 3 ビット・仮数 10 ビットの形にする。
+//	大きい音ほど、下の桁が落ちる
+inline int RoundToDAC(int s)
 {
-	aml_ = l & (FM_LFOENTS - 1);
+	s = Limit(s, 0x7fff, -0x8000);
+	int a = s < 0 ? ~s : s;
+	int shift = 0;
+	while ((a >> shift) > 0x1ff)
+		shift++;
+	return s & -(1 << shift);
 }
 
-//	PM のレベルを設定
-inline void Chip::SetPML(uint l)
-{
-	pml_ = l & (FM_LFOENTS - 1);
-}
 
 // ---------------------------------------------------------------------------
 //	[FmGenEngine] 追加。チップの時間を進める。EG の時計は、チップの 3 サンプルで 1 進む
@@ -292,20 +259,21 @@ inline void Chip::Clock()
 	ticks_ = pos_ >> FM_RATIOBITS;
 	pos_ &= (1 << FM_RATIOBITS) - 1;
 
-	eg_ticks_ = 0;
 	for (uint n = ticks_; n > 0; n--)
 	{
 		if (++eg_div_ == 3)
 		{
 			eg_div_ = 0;
 			eg_count_++;
-			eg_ticks_++;
 		}
 	}
 }
 
 inline bool Chip::GetEGTime(uint back, uint& count)
 {
+	count = eg_count_;
+	if (back <= eg_div_)
+		return back == eg_div_;
 	int pos = int(eg_div_) - int(back);
 	count = eg_count_ - (pos < 0 ? (2 - pos) / 3 : 0);
 	return pos % 3 == 0;

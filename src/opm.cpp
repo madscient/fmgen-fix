@@ -259,7 +259,7 @@ void OPM::SetParameter(uint addr, uint data)
 		
 	case 3: // 60-7F TL
 		// [FmGenEngine] CSM の間も、すぐに反映する
-		op->SetTL(data & 0x7f, false);
+		op->SetTL(data & 0x7f);
 		break;
 		
 	case 4: // 80-9F KS/AR
@@ -296,18 +296,11 @@ void OPM::ClockLFO(uint ticks)
 }
 
 // ---------------------------------------------------------------------------
-//	[FmGenEngine] 追加。DAC (YM3012) に送る、指数 3 ビット・仮数 10 ビットの形にする。
-//	大きい音ほど、下の桁が落ちる。その前の足し算は 18 ビットで、越えると符号が反転する
+//	[FmGenEngine] 追加。DAC の前の足し算は 18 ビットで、越えると符号が反転する
 //
 static inline int ToDAC(int s)
 {
-	s = int(uint(s) << 14) >> 14;
-	s = Limit(s, 0x7fff, -0x8000);
-	int a = s < 0 ? ~s : s;
-	int shift = 0;
-	while ((a >> shift) > 0x1ff)
-		shift++;
-	return s & -(1 << shift);
+	return RoundToDAC(int(uint(s) << 14) >> 14);
 }
 
 // ---------------------------------------------------------------------------
@@ -323,7 +316,7 @@ void OPM::Mix(Sample* buffer, int nsamples)
 		if (held || IsCSMKey())
 		{
 			for (int i=0; i<8; i++)
-				ch[i].SetCSMKey(IsCSMKey(), false);
+				ch[i].SetCSMKey(IsCSMKey());
 		}
 		MixBlock(buffer, n);
 		EndBlock(n);
