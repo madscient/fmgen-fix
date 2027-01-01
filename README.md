@@ -42,6 +42,7 @@ fmgen-fix/
 - `Init` / `SetRate` に、チップ本来のサンプリングレート (OPM・OPP・OPZ は clock / 64、OPN は clock / 72、OPNA・OPNB・OPN2 は
   clock / 144) を渡し、出力のレートには呼ぶ側で変換する。出力のレートを渡しても動くが、音程が少しずれる。
   SSG だけは `SetSSGRate` で出力のレートにできる
+- `Mix` が足す値は、OPNA・OPNB・OPN2 では 16 ビットを越えることがある。16 ビットにするときは、呼ぶ側で頭打ちにする
 - `Init` の後に `SetTimerInMix(true)` を呼ぶ。CSM のキーオンがサンプルの単位で合う
 
 ## 変更点
