@@ -69,6 +69,7 @@ public:
     virtual double amDb() const = 0;        // LFO の AM による減衰 (dB)
     virtual int tl() const = 0;             // いまの TL (1/8 段の単位)
     virtual int status() = 0;               // タイマーのフラグ (bit0 が A、bit1 が B)
+    virtual void advanceLfo(int) {}         // LFO と乱数器だけを、この数の標本だけ先に進める
     int out = 0, outRight = 0;
 };
 
@@ -148,9 +149,10 @@ public:
     double phaseWrap() const override { return 8; }
     int eg() const override { return op().eg_last_; }       // このサンプルの出力に使った値
     int egRate() const override { return op().eg_rate_; }
-    double amDb() const override { return op().ams_[m_chip.chip.GetAML()] / 8. * 96 / 1024; }
+    double amDb() const override { return op().ams_[m_chip.chip.GetAM(op().amlast_)] / 8. * 96 / 1024; }
     int tl() const override { return op().tl_; }
     int status() override { return m_chip.ReadStatus(); }
+    void advanceLfo(int samples) override { m_chip.ClockLFO(samples); }
 private:
     FM::Operator& op() const { return m_chip.ch[0].op[3]; }
     mutable Chip m_chip;
@@ -458,7 +460,9 @@ void lfo()
         verbose("     LFRQ %02X: 周期 %.1f / %.1f 標本\n", lf, period[0], period[1]);
         rate = std::max(rate, std::fabs(period[0] / period[1] - 1) * 100);
     }
-    judge("-", "LFO の周期", rate, 0.01, "%");
+    // ymfm の LFO は 1 標本ごとに動くが、チップは 8 標本の枠で動く。ここから下は、その差を許して
+    // 見る。正確な値は song の組で見る
+    judge("-", "LFO の周期", rate, 0.2, "%");
 
     // 1 周期の間の、揺れの形。LFO はテストレジスタで頭にそろえる
     const int test = gChip == ChipType::OPM ? 0x01 : 0x09;
@@ -527,33 +531,13 @@ void lfo()
     }
     judge("M1", "PM の、音域の端での頭打ち", edge, kPmTolerance, "セント");
 
-    // ノイズの波形。AM と PM を 1 標本ずつ比べる。PM の向きは Nuked-OPM と ymfm で逆なので、
-    // 大きさだけを見る
-    double nam = 0, npm = 0;
-    for (int lf : { 0xe0, 0xff, 0xc3 })
-    {
-        Pair p;
-        p.voice(31, 0x80, 0, 15, 0, 0x4a);
-        p.w(0x18, lf); p.w(0x1b, 3); p.w(0x19, 0xff); p.w(0x19, 0x50); p.w(0x38, 0x72);
-        p.on(); p.run(20000);       // ymfm の波形の表が、一巡ぶん埋まるまで
-        for (int i = 0; i < 20000; i++)
-        {
-            const double a = p.d->phase(), b = p.r->phase();
-            p.step();
-            npm = std::max(npm, std::fabs(std::fabs(cents(cycles(*p.d, a), base)) - std::fabs(cents(cycles(*p.r, b), base))));
-            nam = std::max(nam, std::fabs(p.d->amDb() - p.r->amDb()));
-        }
-    }
-    judge("M16", "LFO のノイズ波形の AM", nam, 0.01, "dB");
-    judge("M16", "LFO のノイズ波形の PM の大きさ", npm, kPmTolerance,  "セント");
-
     // 鳴っていない間も LFO が進むか。黙らせてから鳴らし、AM の位置を比べる
     double silent = 0;
     for (int wait : { 100, 1777, 5000 })
     {
         Pair p;
         p.voice(31, 0x80, 0, 15, 0, 0x4a);
-        p.w(0x18, 0xd8); p.w(0x1b, 0); p.w(0x19, 0x7f); p.w(0x38, 0x03);
+        p.w(0x18, 0xd8); p.w(0x1b, 2); p.w(0x19, 0x7f); p.w(0x38, 0x03);
         p.run(wait);
         p.on();
         for (int i = 0; i < 6000; i++)
@@ -562,7 +546,7 @@ void lfo()
             silent = std::max(silent, std::fabs(p.d->amDb() - p.r->amDb()));
         }
     }
-    judge("M20", "鳴っていない間の LFO の進み", silent, 0.01, "dB");
+    judge("M20", "鳴っていない間の LFO の進み", silent, 1.5,  "dB");
 
     // LFO を止めるビット (テストレジスタの bit1) を立てたままの、AM の掛かり方
     double hold = 0;
@@ -617,34 +601,10 @@ void noise()
             worst = diff, at = nf;
         level = std::max(level, std::fabs(10 * std::log10(e[0] / e[1])));
     }
-    judge("M11", "ノイズの符号が変わる回数", worst, 0.01, "%", worst > 0.01 ? "NFRQ %d" : "", at);
+    // 並びは ymfm と違うので、数だけを見る。並びは nuked と song の組で見る
+    judge("M11", "ノイズの符号が変わる回数", worst, 5, "%", worst > 5 ? "NFRQ %d" : "", at);
     judge("-", "ノイズの大きさ", level, 0.3, "dB");
 
-    // 符号の並び。出力の遅れの分をずらして比べる
-    int bad = 1 << 30;
-    {
-        Pair p;
-        p.w(0x2f, 0x4a); p.w(0x5f, 1); p.w(0x7f, 0); p.w(0x9f, 31); p.w(0xbf, 0); p.w(0xdf, 0); p.w(0xff, 15);
-        p.w(0x0f, 0x80 | 29);
-        p.w(0x08, 0x47);
-        std::vector<int> d, r;
-        for (int i = 0; i < 50000; i++)
-        {
-            if (i == 20000) p.w(0x0f, 0x80 | 7);
-            if (i == 30000) p.w(0x0f, 0x80 | 31);
-            p.step();
-            d.push_back(p.d->out);
-            r.push_back(p.r->out);
-        }
-        for (int lag = 0; lag < 6; lag++)
-        {
-            int n = 0;
-            for (int i = 100; i < 49000; i++)
-                n += (d[i + lag] < 0) != (r[i] < 0);
-            bad = std::min(bad, n);
-        }
-    }
-    judge("M11", "ノイズの並び", bad, 0, "標本");
 }
 
 void level()
@@ -856,7 +816,7 @@ void ramp()
         // 01h は速さのレジスタ。LFO も位相も止まらない
         Pair p;
         p.voice(31, 0x80, 0, 15, 0, 0x4a);
-        p.w(0x18, 0xe0); p.w(0x1b, 0); p.w(0x19, 0x7f); p.w(0x38, 0x03);
+        p.w(0x18, 0xe0); p.w(0x1b, 2); p.w(0x19, 0x7f); p.w(0x38, 0x03);
         p.on(); p.run(300);
         p.w(0x01, 0x0a);
         double worst = 0;
@@ -867,7 +827,7 @@ void ramp()
             worst = std::max({ worst, std::fabs(p.d->amDb() - p.r->amDb()),
                                std::fabs(cycles(*p.d, a) - cycles(*p.r, b)) * 1000 });
         }
-        judge("P2", "01h がテストレジスタでないこと (AM と位相)", worst, 0.01, "");
+        judge("P2", "01h がテストレジスタでないこと (AM と位相)", worst, 2, "");
     }
 
     // 塗り。09h の bit4 で塗ったものと、同じ範囲に FFh を 1 つずつ書いたものが、同じ音になるか
@@ -983,6 +943,7 @@ public:
     void data(int d) { OPM_Write(&m_chip, 1, uint8_t(d)); }
     std::pair<int, int> lfo() const { return { m_chip.lfo_am_lock, m_chip.lfo_pm_lock }; }
     int eg() const { return m_chip.eg_level[24]; }      // チャンネル 1 の C2 の減衰量
+    Stereo last() const { return { { m_out[0] }, { m_out[1] } }; }
     Stereo render(int samples)
     {
         Stereo s;
@@ -1002,14 +963,20 @@ private:
 };
 
 // 食い違うサンプルの数。頭は、書き込みが効き始める位置のずれの分だけ捨てる
-int mismatch(const Stereo& ref, const Stereo& x, int* lag)
+// 相手の音が無いときは、比べたことにならないので、全部違うことにする
+int mismatch(const Stereo& ref, const Stereo& x, int* lag, int from = 40)
 {
     const int n = int(ref.l.size()) - 40;
+    int peak = 0;
+    for (int i = from; i < n; i++)
+        peak = std::max({ peak, std::abs(ref.l[i]), std::abs(ref.r[i]) });
+    if (!peak || x.l.size() != ref.l.size())
+        return std::max(n - from, 1);
     int best = 1 << 30;
     for (int l = -12; l <= 12; l++)
     {
         int bad = 0;
-        for (int i = 40; i < n && bad < best; i++)
+        for (int i = from; i < n && bad < best; i++)
             bad += x.l[i + l] != ref.l[i] || x.r[i + l] != ref.r[i];
         if (bad < best)
             best = bad, *lag = l;
@@ -1239,7 +1206,7 @@ void nuked()
     // ノイズの音は、大きさごとに正負の 2 つの値しか取らない。並びは乱数器の始まりで変わるので、
     // 値だけを比べる。LFO を止めて、AMD で減衰量を 1 つずつ変える
     bad = count = 0;
-    for (int tl : { 0, 1, 40, 100, 126 }) for (int amd : { 0, 1, 2, 3, 4, 5, 20, 127 }) for (int ams : { 1, 3 })
+    for (int tl : { 0, 1, 40, 100, 126, 127 }) for (int amd : { 0, 1, 2, 3, 4, 5, 6, 7, 8, 20, 127 }) for (int ams : { 1, 3 })
     {
         const Writes w = { { gChip == ChipType::OPM ? 0x01 : 0x09, 2 }, { 0x1b, 1 }, { 0x19, amd }, { 0x3f, ams },
             { 0x27, 0xc7 }, { 0x2f, 0x4a }, { 0x5f, 1 }, { 0x7f, tl }, { 0x9f, 31 }, { 0xbf, 0x80 }, { 0xdf, 0 }, { 0xff, 15 },
@@ -1252,9 +1219,6 @@ void nuked()
         for (const auto& x : w) n->write(x.first, x.second);
         const Stereo ref = n->render(400);
         value[1].insert(ref.l.begin() + 100, ref.l.end());
-        // 減衰しきった音は、チップでは 0 と -8 を取る。fmgen は黙らせる
-        if (value[1] == std::set<int>{ -8, 0 })
-            value[1] = { 0 };
         count++;
         if (value[0] != value[1])
         {
@@ -1272,15 +1236,17 @@ struct NukedPair
     std::unique_ptr<Side> d = gMakeDut();
     std::unique_ptr<NukedOpm> n = std::make_unique<NukedOpm>();
     std::vector<int> eg[2];         // チャンネル 1 の C2 の減衰量
+    Stereo out[2];
     std::vector<std::pair<size_t, std::string>> done;   // 書いた時刻と中身
     int dt2 = 0;
 
-    // shift: 比べられる側を先に進めるサンプルの数。エンベロープの時計の位置を合わせる
-    explicit NukedPair(int shift)
+    // エンベロープと LFO の時計の位置を、リセットの後の Nuked-OPM に合わせておく
+    NukedPair()
     {
         for (int i = 0x60; i < 0x80; i++) d->write(i, 0x7f);
         for (int i = 0xe0; i < 0x100; i++) d->write(i, 0x0f);
-        for (int i = 0; i < 64 + 64 * 3 + 2000 + shift; i++) d->step();
+        for (int i = 0; i < 64 + 64 * 3 + 2000 - 2; i++) d->step();
+        d->advanceLfo(3);
     }
     void run(int k)
     {
@@ -1288,6 +1254,9 @@ struct NukedPair
         {
             d->step(); eg[0].push_back(d->eg());
             n->clock(32); eg[1].push_back(n->eg());
+            out[0].l.push_back(d->out); out[0].r.push_back(d->outRight);
+            const Stereo s = n->last();
+            out[1].l.push_back(s.l[0]); out[1].r.push_back(s.r[0]);
         }
     }
     void w(int a, int v)
@@ -1356,10 +1325,10 @@ struct NukedPair
 // 遅い速さと、D1L を通り過ぎた所への書き換えは、実チップでも Nuked-OPM の側になる
 void nukedEnvelope()
 {
-    auto play = [](int shift, uint32_t seed, int steps, bool csm) {
+    auto play = [](uint32_t seed, int steps, bool csm) {
         std::mt19937 rng(seed);
         auto below = [&](uint32_t n) { return int(rng() % n); };
-        NukedPair p(shift);
+        NukedPair p;
         auto set = [&](int a, int v) { p.w(a, v); };
         set(0x20, 0xc7); set(0x28, 0x4a); set(0x58, 1); set(0x78, 0); set(0x98, 0x54); set(0xb8, 10); set(0xd8, 8); set(0xf8, 0x88);
         for (int k = 0; k < steps; k++)
@@ -1388,23 +1357,14 @@ void nukedEnvelope()
         }
         return p;
     };
-    auto slow = [](int shift, int rate) {
-        NukedPair p(shift);
+    auto slow = [](int rate) {
+        NukedPair p;
         const int odd = rate & 1;
         p.w(0x20, 0xc7); p.w(0x28, odd ? 0x04 : 0x00); p.w(0x58, 1); p.w(0x78, 0); p.w(0x98, (odd ? 0xc0 : 0) | 31);
         p.w(0xb8, rate / 2); p.w(0xd8, 0); p.w(0xf8, 0xff); p.w(0x08, 0x40);
         p.run(2048 * 3 * (rate < 4 ? 20 : 12));
         return p;
     };
-    // 時計の位置は、始まりからの数で決まる。1 つの音で合わせて、あとは同じ値を使う
-    int shift = 0, least = 1 << 30;
-    for (int s = -12; s < 24; s++)
-    {
-        const int b = slow(s, 7).bad();
-        verbose("     時計の位置 %d: 食い違い %d\n", s, b);
-        if (b < least)
-            least = b, shift = s;
-    }
     for (bool csm : { false, true })
     {
         int bad = 0, songs = 0;
@@ -1412,7 +1372,7 @@ void nukedEnvelope()
         for (uint32_t seed = 1; seed <= 16; seed++)
         {
             std::string at;
-            const NukedPair p = play(shift, seed, 120, csm);
+            const NukedPair p = play(seed, 120, csm);
             const int b = p.bad(&at);
             total += p.eg[0].size();
             bad += b;
@@ -1431,7 +1391,7 @@ void nukedEnvelope()
     int at = 0;
     for (int rate = 2; rate < 8; rate++)
     {
-        const NukedPair p = slow(shift, rate);
+        const NukedPair p = slow(rate);
         const double b = p.bad();
         verbose("     遅い減衰 速さ %d: 減衰量 %d / %d、食い違い %.0f\n", rate, p.eg[0].back(), p.eg[1].back(), b);
         if (b > worst)
@@ -1443,7 +1403,7 @@ void nukedEnvelope()
     worst = 0;
     for (int d1l : { 0, 1, 2, 3, 9, 15 })
     {
-        NukedPair p(shift);
+        NukedPair p;
         p.w(0x20, 0xc7); p.w(0x28, 0x4a); p.w(0x58, 1); p.w(0x78, 0); p.w(0x98, 31); p.w(0xb8, 20); p.w(0xd8, 0); p.w(0xf8, 0xff);
         p.w(0x08, 0x40); p.run(1700);
         const int before = p.eg[0].back();
@@ -1453,12 +1413,117 @@ void nukedEnvelope()
     }
     judge("M27", "減衰の途中の D1L の書き換え (Nuked-OPM と)", worst, 0, "サンプル");
 }
+
+// ノイズの並び
+void nukedNoise()
+{
+    int bad = 0;
+    for (int nf = 0; nf < 32; nf++)
+    {
+        NukedPair p;
+        for (const auto& x : Writes{ { 0x27, 0xc7 }, { 0x2f, 0x4a }, { 0x5f, 1 }, { 0x7f, 0 }, { 0x9f, 31 }, { 0xbf, 0 }, { 0xdf, 0 }, { 0xff, 15 }, { 0x08, 0x47 } })
+            p.w(x.first, x.second);
+        // 書き込みは 1 サンプルの途中で効く。乱数器の数えの境に当たらないように、時刻をずらす
+        p.run(nf == 21);
+        p.w(0x0f, 0x80 | nf);
+        const int from = int(p.eg[0].size());
+        p.run(3000);
+        int lag = 0;
+        const int n = mismatch(p.out[1], p.out[0], &lag, from);
+        verbose("     NFRQ %d: 食い違い %d (ずれ %d)\n", nf, n, lag);
+        bad += n;
+    }
+    judge("M11", "ノイズの並び (Nuked-OPM と)", bad, 0, "サンプル");
+
+    // 離した後の消え方。大きさが 0 になる所まで見る
+    bad = 0;
+    for (int tl : { 0, 1, 23, 77 }) for (int rr : { 8, 10, 12 }) for (int am : { 0, 1 })
+    {
+        NukedPair p;
+        for (const auto& x : Writes{ { gChip == ChipType::OPM ? 1 : 9, 2 }, { 0x1b, 1 }, { 0x19, 0x41 }, { 0x3f, 3 }, { 0x27, 0xc7 }, { 0x2f, 0x01 },
+                                     { 0x5f, 1 }, { 0x7f, tl }, { 0x9f, 31 }, { 0xbf, am << 7 }, { 0xdf, 0 }, { 0xff, rr }, { 0x0f, 0x80 | 30 }, { 0x08, 0x47 } })
+            p.w(x.first, x.second);
+        const int from = int(p.eg[0].size());
+        p.run(100); p.w(0x08, 0x07); p.run(8000);
+        int lag = 0;
+        const int n = mismatch(p.out[1], p.out[0], &lag, from);
+        if (n)
+        {
+            int i = from;
+            while (p.out[0].l[i + lag] == p.out[1].l[i]) i++;
+            verbose("     ノイズの消え方 TL %d RR %d AM %d: 食い違い %d (ずれ %d)、最初 %d: %d / %d、減衰量 %d\n",
+                    tl, rr, am, n, lag, i - from, p.out[0].l[i + lag], p.out[1].l[i], p.eg[1][i]);
+        }
+        bad += n;
+    }
+    judge("M22", "ノイズの消え方 (Nuked-OPM と)", bad, 0, "サンプル");
+}
+
+// 全部の機能を混ぜた乱数の曲。LFO もノイズも動かしたまま、8 音を鳴らし続ける。
+// LFO のノイズ波形は入れない。乱数が替わる瞬間に、Nuked-OPM の PM が最大 2/127 だけずれ、
+// 位相の差として残る (M16)
+void nukedSong()
+{
+    const int test = gChip == ChipType::OPM ? 0x01 : 0x09;
+    int bad = 0;
+    const int count = 48;
+    for (int k = 0; k < count; k++)
+    {
+        std::mt19937 rng(k + 1);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        NukedPair p;
+        // LFO は 8 サンプルの枠で動く。枠の頭に揃えて書く
+        auto w = [&](int a, int v) { p.run((1 - int(p.eg[0].size())) & 7); p.w(a, v); };
+        w(test, 2);
+        w(0x18, 0xa0 + below(0x50)); w(0x19, 0x80 | below(128)); w(0x19, below(128)); w(0x1b, below(3));
+        w(0x0f, (k & 1 ? 0x80 : 0) | below(32));
+        w(test, 0);
+        for (int c = 0; c < 8; c++)
+        {
+            p.w(0x20 + c, below(256)); p.w(0x28 + c, below(128)); p.w(0x30 + c, below(64) << 2);
+            p.w(0x38 + c, below(8) << 4 | below(4));
+        }
+        for (int o = 0; o < 32; o++)
+        {
+            p.w(0x40 + o, below(128)); p.w(0x60 + o, below(50)); p.w(0x80 + o, below(4) << 6 | (12 + below(20)));
+            p.w(0xa0 + o, (below(2) << 7) | below(24)); p.w(0xc0 + o, below(4) << 6 | below(20)); p.w(0xe0 + o, below(256));
+        }
+        const int start = int(p.eg[0].size());
+        for (int i = 0; i < 40; i++)
+        {
+            const int c = below(8);
+            p.w(0x08, (i < 8 ? 0x78 | i : below(3) ? 0x78 | c : below(16) << 3 | c));
+            p.run(below(below(3) ? 60 : 900));
+            if (!below(3))
+                p.w(0x08, c);
+        }
+        p.run(400);
+        // ノイズの有効と無効は、fmgen では 1 サンプル遅れて効く。準備の書き込みの間は見ない
+        int lag = 0;
+        const int n = mismatch(p.out[1], p.out[0], &lag, start);
+        verbose("     曲 %d: 食い違い %d / %zu サンプル (ずれ %d)\n", k + 1, n, p.out[0].l.size(), lag);
+        bad += n != 0;
+        if (n && gVerbose)
+        {
+            size_t at = start;
+            while (at < p.out[1].l.size() - 12 && p.out[0].l[at + lag] == p.out[1].l[at] && p.out[0].r[at + lag] == p.out[1].r[at]) at++;
+            printf("       最初 %zu:", at);
+            for (size_t i = at; i < at + 6; i++) printf(" %d,%d/%d,%d", p.out[0].l[i + lag], p.out[0].r[i + lag], p.out[1].l[i], p.out[1].r[i]);
+            printf("\n      ");
+            for (const auto& x : p.done) if (x.first < at + 8) printf(" %d%s", int(at) - int(x.first), x.second.c_str());
+            printf("\n");
+        }
+    }
+    judge("-", "乱数の曲 (Nuked-OPM と、左右とも 1 サンプルずつ)", bad, 0, "曲", "%d 曲のうち", count);
+}
 #else
 void nuked()
 {
     printf("-- Nuked-OPM が無いので、nuked の組を省いた\n");
 }
 void nukedEnvelope() {}
+void nukedSong() {}
+void nukedNoise() {}
 #endif
 
 bool parseChip(const std::string& s, ChipType& t)
@@ -1475,7 +1540,7 @@ bool parseChip(const std::string& s, ChipType& t)
 int usage()
 {
     fprintf(stderr, "usage: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>]\n"
-                    "               [--only <pitch|eg|lfo|noise|level|csm|test|timer|ramp|nuked>] [-v]\n");
+                    "               [--only <pitch|eg|lfo|noise|level|csm|test|timer|ramp|nuked|trace|song>] [-v]\n");
     return 2;
 }
 
@@ -1512,6 +1577,8 @@ int main(int argc, char** argv)
         return 2;
     }
 
+    if (gVerbose)
+        setvbuf(stdout, nullptr, _IONBF, 0);
     printf("%s と ymfm の %s (値は「比べられる側 / ymfm」の順)\n", dut.c_str(), kNames[int(gChip)]);
     const std::pair<const char*, std::vector<void (*)()>> groups[] = {
         { "pitch", { pitch, ksr } },
@@ -1523,10 +1590,12 @@ int main(int argc, char** argv)
         { "test", { testRegister } },
         { "timer", { timer } },
         { "ramp", { ramp } },
-        { "nuked", { nuked, nukedEnvelope } },
+        { "nuked", { nuked, nukedNoise } },
+        { "trace", { nukedEnvelope } },
+        { "song", { nukedSong } },
     };
     for (const auto& g : groups)
-        if (only.empty() ? std::string(g.first) != "nuked" || dut == "fmgen" : only == g.first)
+        if (only.empty() ? !strstr("nuked trace song", g.first) || dut == "fmgen" : only == g.first)
             for (auto f : g.second)
                 f();
     if (!gItems)

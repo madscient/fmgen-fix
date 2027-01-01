@@ -18,13 +18,14 @@ namespace FM
 	{
 	public:
 		enum { octave = 768, limit = octave * 8 };
+		//	KC が、音名の無いコード (3・7・11・15) だったときに付ける印
+		enum { gap = 0x10000 };
 
-		//	KC は音名のコードの 3・7・11・15 を飛ばす。飛ばされたコードは、次の音名と
-		//	同じになる
+		//	音名の無いコードは、次の音名と同じになる。例外は Add を参照
 		static int FromKC(uint kc, uint kf)
 		{
 			uint note = kc & 15;
-			return ((kc >> 4) & 7) * octave + (note - (note >> 2)) * 64 + (kf & 63);
+			return ((kc >> 4) & 7) * octave + (note - (note >> 2)) * 64 + (kf & 63) + ((note & 3) == 3 ? gap : 0);
 		}
 
 		//	DT2 の量。600・781・950 セント
@@ -34,25 +35,51 @@ namespace FM
 			return table[dt2 & 3];
 		}
 
-		//	LFO の揺れ。lfo は深さ (PMD) を掛けた後の値 (-127〜127)。
-		//	チップは符号と大きさで持つので、下向きの端数も 0 の側に落ちる
+		//	LFO の揺れ。lfo は深さ (PMD) を掛けた後の値。どちらも下向きは 1 の補数で、
+		//	大きさ 0 の下向き (-1) は、上向きの 0 と区別する。端数は 0 の側に落ちる
 		static int PM(int lfo, uint pms)
 		{
 			if (pms == 0)
 				return 0;
-			return pms < 6 ? lfo / (1 << (6 - pms)) : lfo * (1 << (pms - 5));
+			int m = lfo < 0 ? ~lfo : lfo;
+			m = pms < 6 ? m >> (6 - pms) : m << (pms - 5);
+			return lfo < 0 ? ~m : m;
+		}
+
+		//	pitch に揺れと DT2 を足す。下向きの揺れは、DT2 を足す前に 0 で止まる。
+		//	KC が音名の無いコードだと、揺れた先が 3 半音ごとの組の、音名の無いコードになることが
+		//	ある。チップは表の空いた所を引くので、音程が無くなる。戻り値に gap の印が付く
+		static int Add(int pitch, int pm, uint dt2)
+		{
+			int m = pm < 0 ? pm + 1 : pm;
+			int kf = (pitch & 63) + m % 192;
+			bool empty = (pitch & gap) && (pm < 0 ? kf >= 0 : kf >= 192);
+			pitch = (pitch & ~gap) + m;
+			kf = pitch & 63;
+			if (pitch < (empty ? 64 : 0))
+				return DT2(dt2);
+			pitch += DT2(dt2);
+			// DT2 を足すと、音名のあるコードに移ることがある
+			if (empty && dt2 != 2 && (dt2 != 3 || kf < 32) && pitch - 64 < limit)
+				return (pitch - 64) | gap;
+			return pitch;
 		}
 
 		//	KSR と DT1 を決めるキーコード (0-31)。DT2 を足した後の値から取る
 		static uint KeyCode(int pitch)
 		{
-			return Clip(pitch) / 192;
+			return Clip(pitch & ~gap) / 192;
 		}
 
 		//	1 サンプルの位相の増分。2^20 で 1 周
 		static uint Step(int pitch)
 		{
 			static const Table table;
+			if (pitch & gap)
+			{
+				static const uint8 rest[16] = { 0, 2, 4, 6, 4, 6, 8, 10, 9, 11, 13, 15, 15, 17, 19, 21 };
+				return rest[pitch & 15] * 32 >> (7 - KeyCode(pitch) / 4);
+			}
 			pitch = Clip(pitch);
 			return table.step[pitch % octave] >> (7 - pitch / octave);
 		}

@@ -84,7 +84,9 @@ namespace FM
 		void	SetAMON(bool on);
 		void	SetMS(uint ms);
 		void	Mute(bool);
-		
+		// [FmGenEngine] 追加。LFO の PM と AM が替わる前に計算されるか (OPM)
+		void	SetLFOOrder(bool pm, bool am) { pmlast_ = pm; amlast_ = am; }
+
 //		static void SetAML(uint l);
 //		static void SetPML(uint l);
 
@@ -113,8 +115,10 @@ namespace FM
 
 		// [FmGenEngine] 追加。OPM 系 (typeM) の音程 (opmpitch.h を参照)
 		void	SetPM(int pm);
+		void	UpdatePM();
 		int		pitch_ = 0;		// KC・KF
 		int		pm_ = 0;		// pg_diff_ に入っている LFO の揺れ
+		uint8	pmlast_ = 0, amlast_ = 0;
 
 	//	Envelop Generator ---------------------------------------------------
 		enum	EGPhase { next, attack, decay, sustain, release, off };
@@ -222,6 +226,7 @@ namespace FM
 		void Mute(bool);
 		void Refresh();
 		void SetPMV();	// [FmGenEngine] 追加
+		void UpdatePM();	// [FmGenEngine] 追加
 
 		// [FmGenEngine] 追加。最後に計算した出力の、オペレータごとの分。変調に使うものは 0。
 		// OPM は、左右で組み合わせるサンプルが違う
@@ -253,12 +258,18 @@ namespace FM
 		void	SetRatio(uint ratio);
 		void	SetAML(uint l);
 		void	SetPML(uint l);
-		void	SetPMV(int pmv) { pmv_ = pmv; }
+		void	SetPMV(int pmv) { pmv_[0] = pmv; }
+		// [FmGenEngine] 追加。OPM の LFO。チップは、オペレータを順に計算する途中で値を替える。
+		// 替わる前に計算するもののために、1 サンプル前の値も持つ (添字の 1)
+		void	SetLFO(int pm, uint am) { pm_[1] = pm_[0]; pm_[0] = pm; am_[1] = am_[0]; am_[0] = am; }
+		void	SetPMV(uint pms);
+		int		GetPMV(uint last) { return pmv_[last]; }
+		uint	GetAM(uint last) { return am_[last]; }
 
 		uint32	GetMulValue(uint dt2, uint mul) { return multable_[dt2][mul]; }
 		uint	GetAML() { return aml_; }
 		uint	GetPML() { return pml_; }
-		int		GetPMV() { return pmv_; }
+		int		GetPMV() { return pmv_[0]; }
 		uint	GetRatio() { return ratio_; }
 		// [FmGenEngine] 追加。全スロットの位相を 0 に戻し続ける (テストレジスタ)
 		void	SetPGHold(bool hold) { pg_hold_ = hold; }
@@ -280,7 +291,9 @@ namespace FM
 		uint	ratio_ = 0;
 		uint	aml_ = 0;
 		uint	pml_ = 0;
-		int		pmv_ = 0;
+		int		pmv_[2] = {};
+		int		pm_[2] = {};
+		uint	am_[2] = {};
 		OpType	optype_ = typeN;
 		uint32	multable_[4][16] = {};
 

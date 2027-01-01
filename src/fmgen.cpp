@@ -153,7 +153,7 @@ void MakeLFOTable()
 //	チップ内で共通な部分
 //
 Chip::Chip()
-: ratio_(0), aml_(0), pml_(0), pmv_(0), optype_(typeN)
+: ratio_(0), aml_(0), pml_(0), optype_(typeN)
 {
 }
 
@@ -288,15 +288,15 @@ inline void FM::Operator::SetPitch(int pitch)
 }
 
 //	[FmGenEngine] 追加。OPM 系の音程に、LFO の揺れ pm を足す。DT1 と KSR を決めるキーコードも、
-//	揺れを足した後の音程から取る。音域の下端を越えた揺れは、DT2 を足す前に 0 で止まる。
+//	揺れを足した後の音程から取る。
 //	チップの位相は 2^20 で 1 周、MUL は 0.5 倍を表すために 2 倍で持ち、後で半分にする。
 //	その切り捨てまで合わせてから、fmgen の単位 (2^(20+PGBITS) で 1 周) に直す
 void FM::Operator::SetPM(int pm)
 {
 	pm_ = pm;
-	int pitch = Max(0, pitch_ + pm) + OPMPitch::DT2(detune2_);
+	int pitch = OPMPitch::Add(pitch_, pm, detune2_);
 	bn_ = OPMPitch::KeyCode(pitch);
-	uint step = OPMPitch::Step(pitch) + dttable[detune_ + bn_] / 2;
+	uint step = (OPMPitch::Step(pitch) + dttable[detune_ + bn_] / 2) & 0x1ffff;
 	step = step * (multiple_ ? multiple_ * 2 : 1) >> 1;
 	pg_diff_ = step * (chip_->GetRatio() << (FM_PGBITS - FM_RATIOBITS));
 	key_scale_rate_ = bn_ >> (3-ks_);
@@ -625,6 +625,16 @@ inline void FM::Operator::EGStepM()
 	}
 }
 
+//	[FmGenEngine] 追加。揺れを、Chip::SetPMV で決めた値にする
+inline void FM::Operator::UpdatePM()
+{
+	int pm = chip_->GetPMV(pmlast_);
+	if (pm_ == pm)
+		return;
+	SetPM(pm);
+	UpdateEGRate();
+}
+
 //	PG 計算
 //	ret:2^(20+PGBITS) / cycle
 inline uint32 FM::Operator::PGCalc()
@@ -644,11 +654,7 @@ inline uint32 FM::Operator::PGCalcL()
 		pg_count_ = 0;
 	if (type_ == typeM)
 	{
-		if (pm_ != chip_->GetPMV())
-		{
-			SetPM(chip_->GetPMV());
-			UpdateEGRate();
-		}
+		UpdatePM();
 		pg_count_ += pg_diff_;
 	}
 	else
@@ -667,7 +673,7 @@ inline FM::ISample FM::Operator::Calc(int mod)
 		EGStep();
 	int pgin = int(pg >> (20+FM_PGBITS-FM_OPSINBITS)) + mod;
 	out2_ = out_;
-	out_ = LogToLin(eg_out_ + SINE(pgin) + (lfo ? ams_[chip_->GetAML()] : 0));
+	out_ = LogToLin(eg_out_ + SINE(pgin) + (lfo ? ams_[type_ == typeM ? chip_->GetAM(amlast_) : chip_->GetAML()] : 0));
 	if (type_ == typeM)
 		EGStepM();
 
@@ -684,15 +690,16 @@ inline FM::ISample FM::Operator::CalcFB(uint fb)
 }
 
 //	[FmGenEngine] OPM のノイズ。減衰量は 4 刻みで効き、AM も掛かる。noise & 1 ? lv : ~lv
+//	減衰しきっていても、0 と -8 を取り続ける
 template<bool lfo>
 inline FM::ISample FM::Operator::CalcN(uint noise)
 {
 	lfo ? PGCalcL() : PGCalc();
 
-	int eg = (eg_out_ + (lfo ? ams_[chip_->GetAML()] : 0)) >> (1 + 2);
+	int eg = (eg_out_ + (lfo ? ams_[chip_->GetAM(amlast_)] : 0)) >> (1 + 2);
 	int lv = (0xff - (Min(eg, 0x3ff) >> 2)) << 3;
 	out2_ = out_;
-	out_ = eg < 0x3ff ? lv ^ ((noise & 1) - 1) : 0;
+	out_ = eg < 0x3fe ? lv ^ ((noise & 1) - 1) : noise & 1 ? 0 : -8;
 	EGStepM();
 
 	dbgopout_ = out_;
@@ -751,19 +758,37 @@ void Channel4::SetKCKF(uint kc, uint kf)
 		op[i].SetPitch(pitch);
 }
 
+//	[FmGenEngine] 追加。OPM の LFO の値から、チャンネルの揺れを決める。単位は KF
+inline void Chip::SetPMV(uint ms)
+{
+	pmv_[0] = OPMPitch::PM(pm_[0], ms);
+	pmv_[1] = OPMPitch::PM(pm_[1], ms);
+}
+
 //	[FmGenEngine] 追加。LFO の値から、このチャンネルの揺れを決める
-//	typeM では、PML は符号付き 8 ビットの値で、揺れは KF の単位
 inline void Channel4::SetPMV()
 {
 	if (op[0].type_ == typeM)
-		chip_->SetPMV(OPMPitch::PM(int8(chip_->GetPML()), op[0].ms_ & 7));
+		chip_->SetPMV(op[0].ms_ & 7);
 	else
 		chip_->SetPMV(pms[chip_->GetPML()]);
+}
+
+//	[FmGenEngine] 追加。鍵が入る前に、OPM の LFO の揺れを今の値にする。鳴っていない間は計算を
+//	省いているので、古いまま残っている。アタックの速さ (KSR) が、これで決まる
+inline void Channel4::UpdatePM()
+{
+	if (op[0].type_ != typeM || !(op[0].ms_ & 7))
+		return;
+	SetPMV();
+	for (int i=0; i<4; i++)
+		op[i].UpdatePM();
 }
 
 //	キー制御
 void Channel4::KeyControl(uint key)
 {
+	UpdatePM();
 	for (int i=0; i<4; i++)
 		op[i].SetKey(Operator::keyreg, (key & (1 << i)) != 0);
 }
@@ -771,6 +796,7 @@ void Channel4::KeyControl(uint key)
 //	[FmGenEngine] 追加。CSM の鍵
 void Channel4::SetCSMKey(bool on, bool hold)
 {
+	UpdatePM();
 	for (int i=0; i<4; i++)
 		op[i].SetCSMKey(on, hold);
 }

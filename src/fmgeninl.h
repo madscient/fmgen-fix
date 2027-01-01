@@ -63,7 +63,10 @@ inline void	Operator::KeyOff()
 {
 	// [FmGenEngine] 追加。離したサンプルでは、アタックは進まない
 	if (type_ == typeM && eg_phase_ == attack)
+	{
 		eg_level_ = eg_last_;
+		EGUpdate();
+	}
 	ShiftPhase(release);
 }
 

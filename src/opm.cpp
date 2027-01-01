@@ -14,21 +14,21 @@
 namespace FM
 {
 
-int OPM::amtable[3][OPM_LFOENTS] = { -1, };
-int OPM::pmtable[3][OPM_LFOENTS];
-
 // ---------------------------------------------------------------------------
 //	構築
 //
 OPM::OPM()
+: lfo_(128, 14)
 {
-	lfo_count_prev_ = ~0;
-	BuildLFOTable();
 	for (int i=0; i<8; i++)
 	{
 		ch[i].SetChip(&chip);
 		ch[i].SetType(typeM);
 	}
+	// [FmGenEngine] チップは、M1・M2・C1・C2 の順に 8 つずつ計算する。LFO の値は、その途中で
+	// 替わる。PM は 24 番目 (チャンネル 8 の C1)、AM は 17 番目 (チャンネル 1 の C1) から新しい
+	for (uint i=0; i<32; i++)
+		GetOperator(i)->SetLFOOrder(i < 23, i < 16);
 }
 
 // ---------------------------------------------------------------------------
@@ -80,8 +80,6 @@ void OPM::Reset()
 	Timer::Reset();
 	
 	status = 0;
-	noise = 1;
-	noisecount = 0;
 	left_ = right_ = 0;
 	
 	for (i=0; i<8; i++)
@@ -101,15 +99,6 @@ void OPM::RebuildTimeTable()
 	
 //	FM::MakeTimeTable(rateratio);
 	chip.SetRatio(rateratio);
-
-	SetLFOFreq(lfofreq);
-}
-
-//	[FmGenEngine] 追加。LFO の速さの設定
-void OPM::SetLFOFreq(uint freq)
-{
-	lfofreq = freq;
-	lfo_count_diff_ = ((16 + (freq & 15)) << (freq >> 4)) * rateratio;
 }
 
 // ---------------------------------------------------------------------------
@@ -154,12 +143,7 @@ void OPM::ResetStatus(uint bits)
 //
 void OPM::SetTest(uint data)
 {
-	if (data & 2)		// lfo restart
-	{
-		lfo_count_ = 0;
-		lfo_count_prev_ = ~0;
-	}
-	regtest = data;
+	regtest = data;		// bit1 は LFO を頭で止める (ClockLFO)
 	chip.SetPGHold((data & 8) != 0);	// phase reset
 }
 
@@ -195,15 +179,15 @@ void OPM::SetReg(uint addr, uint data)
 		break;
 	
 	case 0x18:					// LFRQ(lfo freq)
-		SetLFOFreq(data);
+		lfo_.SetFreq(data);
 		break;
-		
+
 	case 0x19:					// PMD/AMD
-		(data & 0x80 ? pmd : amd) = data & 0x7f;
+		data & 0x80 ? lfo_.SetPMD(data) : lfo_.SetAMD(data);
 		break;
 
 	case 0x1b:					// CT, W(lfo waveform)
-		lfowaveform = data & 3;
+		lfo_.SetWave(data);
 		break;
 
 								// RL, FB, Connect
@@ -235,7 +219,8 @@ void OPM::SetReg(uint addr, uint data)
 		break;
 	
 	case 0x0f:			// NE/NFRQ (noise)
-		noisedelta = data;
+		noise_.SetFreq(data);
+		noiseon_ = (data & 0x80) != 0;
 		break;
 		
 	default:
@@ -299,70 +284,15 @@ void OPM::SetParameter(uint addr, uint data)
 	}
 }
 
-// ---------------------------------------------------------------------------
-//
-//
-void OPM::BuildLFOTable()
+//	[FmGenEngine] LFO と乱数器を、チップの ticks サンプル分だけ進める。元の LFO は 8 サンプルごと
+void OPM::ClockLFO(uint ticks)
 {
-	if (amtable[0][0] != -1)
-		return;
-
-	// [FmGenEngine] 表の値をチップに合わせた。PM は符号と大きさで、矩形波の大きさは 128。
-	// 三角波の大きさは、上りが偶数、下りが奇数になる
-	for (int c=0; c<OPM_LFOENTS; c++)
+	for (; ticks>0; ticks--)
 	{
-		int sign = c < 0x80 ? 1 : -1;
-
-		amtable[0][c] = 0xff - c;
-		pmtable[0][c] = c < 0x80 ? c : c - 0xff;
-
-		amtable[1][c] = c < 0x80 ? 0xff : 0;
-		pmtable[1][c] = sign * 0x80;
-
-		amtable[2][c] = c < 0x80 ? 0xff - c * 2 : (c - 0x80) * 2;
-		pmtable[2][c] = sign * (c & 0x40 ? 0x7f - (c & 0x3f) * 2 : (c & 0x3f) * 2);
+		noise_.Clock();
+		lfo_.Clock(noise_, (regtest & 2) != 0);
 	}
-}
-
-// ---------------------------------------------------------------------------
-
-//	[FmGenEngine] 1 サンプルごとに進めるようにした。元は 8 サンプルごと
-inline void OPM::LFO()
-{
-	// テストレジスタの bit1 が立っている間は、頭の値のまま止まる
-	if (regtest & 2)
-		lfo_count_ = 0;
-	else
-		lfo_count_ += lfo_count_diff_;
-	uint pos = uint(lfo_count_ >> (22 + FM_RATIOBITS)) & 0xff;	// 256 で 1 周
-	if (pos != lfo_count_prev_)
-		lfo_noise_ = lfo_noise_next_;
-	lfo_noise_next_ = ~(noise >> 17) & 0xff;
-	lfo_count_prev_ = pos;
-
-	// ノイズの波形は、のこぎり波の位置を乱数で選んだもの。深さは大きさに掛け、端数は 0 の側に落ちる
-	uint wave = lfowaveform == 3 ? 0 : lfowaveform;
-	if (lfowaveform == 3)
-		pos = lfo_noise_;
-	chip.SetPML(pmtable[wave][pos] * int(pmd) / 128);
-	chip.SetAML(amtable[wave][pos] * amd / 128);
-}
-
-//	[FmGenEngine] 17 ビットの乱数器を、チップの 1 サンプルに 2 回ずつ、いつも進める。
-//	NFRQ は、音に使う値を取り直す間隔
-inline void OPM::ClockNoise(uint ticks)
-{
-	uint period = 32 - (noisedelta & 0x1f);
-	for (uint n = ticks * 2; n > 0; n--)
-	{
-		noise <<= 1;
-		noise |= ((noise >> 17) ^ (noise >> 14) ^ 1) & 1;
-		if (++noisecount >= period)
-		{
-			noisecount = 0;
-			noisestate = (noise >> 17) & 1;
-		}
-	}
+	chip.SetLFO(lfo_.GetPM(), lfo_.GetAM() >> 7);
 }
 
 // ---------------------------------------------------------------------------
@@ -413,14 +343,15 @@ void OPM::MixBlock(Sample* buffer, int nsamples)
 	int any = 0;
 	for (int i=0; i<8; i++)
 		any |= active[i] = ch[i].Prepare();
+	if (noiseon_)
+		any |= active[7] |= 1;
 
 	if (!(any & 1))
 	{
 		// 鳴っていない間も、EG の時計と LFO とノイズ、OPP の TL の動きは進む
 		uint ticks = chip.Skip(nsamples);
-		ClockNoise(ticks);
+		ClockLFO(ticks);
 		ClockLevel(ticks);
-		lfo_count_ += (unsigned long long)lfo_count_diff_ * nsamples;
 		left_ = right_ = 0;
 		return;
 	}
@@ -429,9 +360,8 @@ void OPM::MixBlock(Sample* buffer, int nsamples)
 	for (Sample* dest = buffer; dest < limit; dest+=2)
 	{
 		chip.Clock();
-		ClockNoise(chip.GetTicks());
+		ClockLFO(chip.GetTicks());
 		ClockLevel(chip.GetTicks());
-		LFO();
 
 		ISample l = left_, r = right_;
 		left_ = right_ = 0;
@@ -439,8 +369,8 @@ void OPM::MixBlock(Sample* buffer, int nsamples)
 		{
 			if (!(active[i] & 1))
 				continue;
-			if (i == 7 && (noisedelta & 0x80))
-				any & 2 ? ch[i].CalcLN(noisestate ^ 1) : ch[i].CalcN(noisestate ^ 1);
+			if (i == 7 && noiseon_)
+				any & 2 ? ch[i].CalcLN(noise_.GetBit()) : ch[i].CalcN(noise_.GetBit());
 			else
 				any & 2 ? ch[i].CalcL() : ch[i].Calc();
 			if (pan[i] & 1)

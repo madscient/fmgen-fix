@@ -9,6 +9,7 @@
 
 #include "fmgen.h"
 #include "fmtimer.h"
+#include "opmlfo.h"
 #include "psg.h"
 
 // ---------------------------------------------------------------------------
@@ -105,46 +106,27 @@ namespace FM
 		virtual void Intr(bool) {}
 	
 	private:
-		enum
-		{
-			OPM_LFOENTS = 256,
-		};
-		
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
 		void	SetParameter(uint addr, uint data);
 		bool	IsCSM() { return (regtc & 0x80) != 0; }
 		void	MixBlock(Sample* buffer, int nsamples);	// [FmGenEngine] 追加
 		void	RebuildTimeTable();
-		void	LFO();
-		void	SetLFOFreq(uint freq);	// [FmGenEngine] 追加
-		void	ClockNoise(uint ticks);	// [FmGenEngine] Noise を置き換え
-		
+		void	ClockLFO(uint ticks);	// [FmGenEngine] LFO と Noise を置き換え
+
 		int		fmvolume = 0;
 
 		uint	clock = 0;
 		uint	rate = 0;
 		uint	pcmrate = 0;
 
-		uint	pmd = 0;
-		uint	amd = 0;
-		// [FmGenEngine] LFO の位置。チップの 30 ビットのカウンタの 2^FM_RATIOBITS 倍
-		unsigned long long	lfo_count_ = 0;
-		uint	lfo_count_diff_ = 0;
-		uint	lfo_count_prev_ = 0;
-
-		uint	lfowaveform = 0;
 		uint	rateratio = 0;
-		// [FmGenEngine] ノイズ。音と LFO の両方が同じ乱数器から取る
-		uint	noise = 1;
-		uint	noisecount = 0;
-		uint	noisestate = 0;
-		uint32	noisedelta = 0;
-		uint	lfo_noise_ = 0;			// LFO のノイズ波形の今の値
-		uint	lfo_noise_next_ = 0;	// 次に LFO が進んだときの値
-		
+		// [FmGenEngine] 音のノイズと LFO の両方が、同じ乱数器から取る
+		OPMNoise	noise_;
+		OPMLFO	lfo_;
+		bool	noiseon_ = false;
+
 		bool	interpolation = false;
-		uint8	lfofreq = 0;
 		uint8	status = 0;
 		uint8	regtest = 0;	// テストレジスタ (OPM は 01h、OPP は 09h)
 
@@ -157,10 +139,6 @@ namespace FM
 
 		Channel4 ch[8];
 		Chip	chip;
-
-		static void	BuildLFOTable();
-		static int amtable[3][OPM_LFOENTS];
-		static int pmtable[3][OPM_LFOENTS];
 
 	public:
 		int		dbgGetOpOut(int c, int s) { return ch[c].op[s].dbgopout_; }
