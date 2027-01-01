@@ -31,6 +31,7 @@
 #include "opna.h"
 #include "opna_ext.h"
 #include "opp.h"
+#include "opz.h"
 #include "psg.h"
 
 static unsigned char gFill = 0;
@@ -220,6 +221,75 @@ void addOpm(std::vector<Section>& out, const char* chip, int testReg)
 }
 
 // ---------------------------------------------------------------------------
+//  OPZ
+// ---------------------------------------------------------------------------
+void addOpz(std::vector<Section>& out)
+{
+    const int clock = 3579545;
+    MakeDevice make = [=](int rate) {
+        return std::make_unique<FmDevice<FM::OPZ>>([&](FM::OPZ& c, std::vector<uint8>&) { c.Init(clock, rate); });
+    };
+    std::vector<Write> setup = { { 0x15, 1 }, { 0x0a, 4 } };
+    for (int c = 0; c < 8; c++)
+    {
+        setup.push_back({ 0x20 + c, 0x80 | c });
+        setup.push_back({ 0x28 + c, 0x30 + c * 5 });
+        setup.push_back({ 0x30 + c, 1 });
+        for (int o = 0; o < 32; o += 8)
+        {
+            setup.push_back({ 0x40 + c + o, 1 });
+            setup.push_back({ 0x60 + c + o, 20 });
+            setup.push_back({ 0x80 + c + o, 31 });
+            setup.push_back({ 0xe0 + c + o, 0x15 });
+        }
+        setup.push_back({ 0x08, 0x78 | c });
+    }
+    const Generate key = [](Rng& r) { return Write(0x08, (r.below(4) ? 0x78 : r.below(16) << 3) | r.below(8)); };
+    const std::vector<Generate> fm = {
+        key, key, key,
+        [](Rng& r) { return Write(0x20 + r.below(8), r.below(4) << 6 | r.below(64)); },
+        [](Rng& r) { return Write(0x28 + r.below(8), r.below(128)); },
+        [](Rng& r) { return Write(0x30 + r.below(8), r.below(64) << 2 | 1); },
+        [](Rng& r) { return Write(0x40 + r.below(32), r.below(128)); },
+        [](Rng& r) { return Write(0x60 + r.below(32), r.below(50)); },
+        [](Rng& r) { return Write(0x80 + r.below(32), r.below(4) << 6 | (12 + r.below(20))); },
+        [](Rng& r) { return Write(0xa0 + r.below(32), r.below(24)); },
+        [](Rng& r) { return Write(0xc0 + r.below(32), r.below(4) << 6 | r.below(24)); },
+        [](Rng& r) { return Write(0xe0 + r.below(32), r.below(256)); },
+    };
+    auto with = [&](std::vector<Generate> more) {
+        std::vector<Generate> v = fm;
+        for (int i = 0; i < 3; i++)
+            v.insert(v.end(), more.begin(), more.end());
+        return v;
+    };
+    out.push_back({ "OPZ", "fm", clock / 64, make, setup, fm });
+    out.push_back({ "OPZ", "wave", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(0x40 + r.below(32), 0x80 | r.below(128)); },
+        [](Rng& r) { return Write(0x80 + r.below(32), r.below(8) << 5 | (12 + r.below(20))); } }) });
+    out.push_back({ "OPZ", "reverb", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(0xc0 + r.below(32), r.below(4) << 6 | 0x20 | r.below(16)); } }) });
+    out.push_back({ "OPZ", "move", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(0x30 + r.below(8), r.below(256)); },
+        [](Rng& r) { return Write(0x0a, r.below(2) * 4); },
+        [](Rng& r) { return Write(0x15, r.below(4) != 0); } }) });
+    out.push_back({ "OPZ", "lfo", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(r.below(2) ? 0x18 : 0x16, 0xb0 + r.below(80)); },
+        [](Rng& r) { return Write(r.below(2) ? 0x19 : 0x17, r.below(256)); },
+        [](Rng& r) { return Write(0x1b, r.below(64)); },
+        [](Rng& r) { return Write(0x0f, r.below(256)); },
+        [](Rng& r) { return Write(0x38 + r.below(8), r.below(256)); },
+        [](Rng& r) { return Write(0xa0 + r.below(32), 0x80 | r.below(24)); } }) });
+    out.push_back({ "OPZ", "volume", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(r.below(2) ? 0x1c : 0x1e, r.below(256)); },
+        [](Rng& r) { return Write(0x38 + r.below(8), r.below(2) * 8); },
+        [](Rng& r) { return Write(0xa0 + r.below(32), r.below(4) << 5 | r.below(24)); } }) });
+    out.push_back({ "OPZ", "tl-ramp", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(r.below(8), one(r, { 0, 1, 3, 16, 255 })); },
+        [](Rng& r) { return Write(0x60 + r.below(32), 0x80 | r.below(60)); } }) });
+}
+
+// ---------------------------------------------------------------------------
 //  OPN 系
 // ---------------------------------------------------------------------------
 void addOpn(std::vector<Section>& out, const char* chip, int clock, int nativeRate, int channels, MakeDevice make)
@@ -356,6 +426,7 @@ std::vector<Section> sections()
     std::vector<Section> v;
     addOpm<FM::OPM>(v, "OPM", 0x01);
     addOpm<FM::OPP>(v, "OPP", 0x09);
+    addOpz(v);
     addOpn(v, "OPN", 3993600, 3993600 / 72, 3, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN>>([&](FM::OPN& c, std::vector<uint8>&) { c.Init(3993600, rate); });
     });

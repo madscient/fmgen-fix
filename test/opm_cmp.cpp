@@ -178,7 +178,11 @@ public:
     double phaseWrap() const override { return 1; }
     int eg() const override { return op().level_ >> 2; }
     int egRate() const override { return op().GetRate(op().phase_, false, true); }
-    double amDb() const override { return 0; }
+    double amDb() const override
+    {
+        const auto& ch = m_chip.ch_[0];
+        return ch.ams && op().amon_ ? (m_chip.am_[ch.amlfo][0] >> (3 - ch.ams)) * 96. / 4096 : 0;
+    }
     int tl() const override { return op().tl_; }
     int status() override { return m_chip.ReadStatus(); }
 private:
@@ -1595,7 +1599,10 @@ int main(int argc, char** argv)
         { "song", { nukedSong } },
     };
     for (const auto& g : groups)
-        if (only.empty() ? !strstr("nuked trace song", g.first) || dut == "fmgen" : only == g.first)
+        // Nuked-OPM には OPZ が無い。ymfm の OPZ は、エンベロープと LFO が実チップと違う
+        if (gChip == ChipType::OPZ && !strstr("pitch test timer ramp", g.first) && (only.empty() || strstr("nuked trace song", g.first)))
+            continue;
+        else if (only.empty() ? !strstr("nuked trace song", g.first) || dut == "fmgen" : only == g.first)
             for (auto f : g.second)
                 f();
     if (!gItems)

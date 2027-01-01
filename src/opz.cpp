@@ -81,10 +81,12 @@ void OPZOperator::Set80(uint data, bool ex)
 	changed_ = true;
 }
 
-void OPZOperator::SetA0(uint data)
+void OPZOperator::SetA0(uint data, bool ex)
 {
 	amon_ = (data & 0x80) != 0;
 	dr_ = data & 31;
+	if (ex)
+		volume_ = (data >> 5) & 3;
 }
 
 void OPZOperator::SetC0(uint data)
@@ -110,7 +112,7 @@ void OPZOperator::SetE0(uint data)
 void OPZOperator::Prepare()
 {
 	changed_ = false;
-	int pitch = pitch_ + OPMPitch::DT2(dt2_);
+	int pitch = OPMPitch::Add(pitch_, pm_, dt2_);
 	keycode_ = OPMPitch::KeyCode(pitch);
 
 	// 固定周波数では、DT1 と MUL の場所が RANGE と FREQ になる。キーコードは元の音程から取る
@@ -132,11 +134,11 @@ inline uint OPZOperator::ClockPhase(bool hold)
 	return pg;
 }
 
-int OPZOperator::Calc(int mod, uint am, bool hold)
+int OPZOperator::Calc(int mod, uint am, uint volume, bool hold)
 {
 	const Table& table = GetTable();
 	uint level = Min((level_ >> egshift_) + (amon_ ? am : 0), 0xfff);
-	uint att = tl_ * 4 + level;
+	uint att = Min(tl_ * 4 + (volume_ ? volume >> (3 - volume_) : 0), 0xfff) + level;
 	att = att > 0xfff ? 0xfff : att & ~1;
 
 	uint wave = table.sine[wave_][((ClockPhase(hold) >> 8) + mod) & 0xfff];
@@ -246,7 +248,7 @@ bool OPZOperator::IsReverbLevel() const
 //	チップ
 //
 OPZ::OPZ()
-: ramp_(0)
+: ramp_(0), lfo_{ { 127, 15 }, { 127, 15 } }
 {
 	SetTimerBScale(2);
 }
@@ -263,7 +265,9 @@ bool OPZ::Init(uint clock, uint rate, bool)
 
 bool OPZ::SetRate(uint clock, uint rate, bool)
 {
-	clock_ = clock;
+	// チップ本来のレートは、整数にならないことがある。1 Hz に満たない差は無いものとする。差を
+	// 埋めると、数秒に 1 度、1 サンプルが飛ぶ
+	clock_ = rate == clock / 64 || rate == clock / 64 + 1 ? rate * 64 : clock;
 	rate_ = rate;
 	frac_ = 0;
 	// タイマーは、チップの 1 サンプルずつ進める
@@ -316,12 +320,14 @@ void OPZ::ResetStatus(uint bits)
 	}
 }
 
-//	KC・KF に、30h の bit1-0 の分を足す。0Ah の bit2 が 1 の間は足さない
+//	30h の bit1-0 は、KC を 0・+1・-2・-1 半音動かす。0Ah の bit2 が 1 の間は動かさない。
+//	表は [bit1-0][KC の下 2 ビット] で、KC のコードに足す数。音名の無いコードを飛ばすが、
+//	そのコードから 1 つ下げるときだけは、動かない
 void OPZ::SetPitch(Channel& ch)
 {
-	static const int semitone[4] = { 0, 1, -2, -1 };
-	int pitch = OPMPitch::FromKC(ch.kc, 0) + (reg0a_ & 4 ? 0 : semitone[ch.move] * 64);
-	pitch = Max(pitch, 0) + ch.kf;
+	static const int8 move[4][4] = { { 0, 0, 0, 0 }, { 1, 1, 2, 2 }, { -3, -3, -2, -2 }, { -2, -1, -1, 0 } };
+	int kc = ch.kc + (reg0a_ & 4 ? 0 : move[ch.move][ch.kc & 3]);
+	int pitch = OPMPitch::FromKC(Limit(kc, 0x7f, 0), ch.kf);
 	for (int i=0; i<4; i++)
 		ch.op[i].SetPitch(pitch);
 }
@@ -354,7 +360,7 @@ void OPZ::SetReg(uint addr, uint data)
 				op.SetLevel(ramp_.GetLevel(slot));
 			break;
 		case 4:		op.Set80(data, ex); break;
-		case 5:		op.SetA0(data); break;
+		case 5:		op.SetA0(data, ex); break;
 		case 6:		ex && (data & 0x20) ? op.SetC0Ex(data) : op.SetC0(data); break;
 		case 7:		op.SetE0(data); break;
 		}
@@ -363,9 +369,14 @@ void OPZ::SetReg(uint addr, uint data)
 	switch (addr)
 	{
 	case 0x08:
+	{
 		// OPM と違い、bit4 が 68h の側 (M2)、bit5 が 70h の側 (C1)
-		ch_[data & 7].key = (data >> 3) & 15;
+		Channel& c = ch_[data & 7];
+		uint8 key = (data >> 3) & 15;
+		c.drop |= c.key & ~key;
+		c.key = key;
 		break;
+	}
 
 	case 0x09:
 		regtest_ = data;
@@ -375,6 +386,10 @@ void OPZ::SetReg(uint addr, uint data)
 		reg0a_ = data;
 		for (int i=0; i<8; i++)
 			SetPitch(ch_[i]);
+		break;
+
+	case 0x0f:
+		noise_.SetFreq(data);
 		break;
 
 	case 0x10: case 0x11:
@@ -391,6 +406,41 @@ void OPZ::SetReg(uint addr, uint data)
 
 	case 0x15:
 		reg15_ = data;
+		break;
+
+	case 0x16:
+		if (ex)
+			lfo_[1].SetFreq(data);
+		break;
+
+	case 0x17:
+		if (ex)
+			data & 0x80 ? lfo_[1].SetPMD(data) : lfo_[1].SetAMD(data);
+		break;
+
+	case 0x18:
+		lfo_[0].SetFreq(data);
+		break;
+
+	case 0x19:
+		data & 0x80 ? lfo_[0].SetPMD(data) : lfo_[0].SetAMD(data);
+		break;
+
+	case 0x1b:
+		lfo_[0].SetWave(data);
+		if (!ex)
+			break;
+		lfo_[1].SetWave(data >> 2);
+		// 書いた瞬間だけ、LFO を頭に戻す
+		if (data & 0x10)
+			lfo_[0].Restart();
+		if (data & 0x20)
+			lfo_[1].Restart();
+		break;
+
+	case 0x1c: case 0x1e:
+		if (ex)
+			volume_[addr == 0x1c].Set(data);
 		break;
 	}
 	switch (addr & 0xf8)
@@ -411,6 +461,17 @@ void OPZ::SetReg(uint addr, uint data)
 		if (ex)
 			ch.move = data & 3;
 		SetPitch(ch);
+		break;
+
+	case 0x38:
+		ch.pms = (data >> 4) & 7;
+		ch.ams = data & 3;
+		if (ex)
+		{
+			ch.pmlfo = (data & 0x80) != 0;
+			ch.amlfo = (data & 4) != 0;
+			ch.volume = (data & 8) != 0;
+		}
 		break;
 	}
 }
@@ -448,6 +509,22 @@ inline OPZOperator::EGClock OPZ::GetEGClock(bool tick) const
 	return clock;
 }
 
+//	LFO と、1Ch・1Eh の音量を 1 サンプル進める
+inline void OPZ::ClockLFO()
+{
+	noise_.Clock();
+	volume_count_++;
+	for (int i=0; i<2; i++)
+	{
+		pm_[i][1] = pm_[i][0];
+		am_[i][1] = am_[i][0];
+		lfo_[i].Clock(noise_, (regtest_ & 2) != 0);
+		volume_[i].Clock(volume_count_);
+		pm_[i][0] = lfo_[i].GetPM();
+		am_[i][0] = lfo_[i].GetAM() >> 3;
+	}
+}
+
 //	チップの 1 サンプル
 //	32 個のオペレータを M1・M2・C1・C2 の順に計算し、結果は 2 つ後のオペレータから使える。
 //	M2 への M1 と C1、C2 への C1 は、前のサンプルの値になる。アルゴリズム 1 の M2 への M1 だけは、
@@ -456,6 +533,7 @@ inline OPZOperator::EGClock OPZ::GetEGClock(bool tick) const
 void OPZ::Step()
 {
 	ramp_.Clock([this](uint slot, uint level) { ch_[slot & 7].op[slot >> 3].SetLevel(level); });
+	ClockLFO();
 
 	// EG の時計は、チャンネル 8 の M2 の手前で進む。1 サンプルの区切りも、左右の和と同じく、
 	// チャンネル 8 の C2 の手前にある
@@ -483,8 +561,22 @@ void OPZ::Step()
 			continue;
 		}
 
+		// LFO と音量の値は、32 個を順に計算する途中で替わる。番目は 0 から
+		uint am[4], volume[4];
+		for (int i=0; i<4; i++)
+		{
+			int slot = i * 8 + c;
+			ch.op[i].SetPM(OPMPitch::PM(pm_[ch.pmlfo][slot < 22], ch.pms));
+			am[i] = ch.ams ? am_[ch.amlfo][slot < 15] >> (3 - ch.ams) : 0;
+			const OPZVolume& v = volume_[ch.volume];
+			if (ch.volume)
+				volume[i] = slot < 8 ? v.GetLast() : v.Get();
+			else
+				volume[i] = slot < 30 ? v.Get() : v.GetNext(volume_count_ + 1);
+		}
+
 		int pm1 = ch.op[0].Out(), pc1 = ch.op[2].Out();
-		int m1 = ch.op[0].Calc(ch.fb ? ((pm1 + ch.m1old) >> 1) >> (9 - ch.fb) : 0, 0, hold);
+		int m1 = ch.op[0].Calc(ch.fb ? ((pm1 + ch.m1old) >> 1) >> (9 - ch.fb) : 0, am[0], volume[0], hold);
 		int m2mod = 0, c1mod = 0, c2mod = 0;
 		switch (ch.alg)
 		{
@@ -496,11 +588,11 @@ void OPZ::Step()
 		case 5:	m2mod = pm1; c1mod = m1; c2mod = m1; break;
 		case 6:	c1mod = m1; break;
 		}
-		int m2 = ch.op[1].Calc(m2mod >> 1, 0, hold);
+		int m2 = ch.op[1].Calc(m2mod >> 1, am[1], volume[1], hold);
 		if (ch.alg <= 4)
 			c2mod += m2;
-		int c1 = ch.op[2].Calc(c1mod >> 1, 0, hold);
-		int c2 = ch.op[3].Calc(c2mod >> 1, 0, hold);
+		int c1 = ch.op[2].Calc(c1mod >> 1, am[2], volume[2], hold);
+		int c2 = ch.op[3].Calc(c2mod >> 1, am[3], volume[3], hold);
 
 		ch.m1old = pm1;
 
@@ -511,6 +603,8 @@ void OPZ::Step()
 		for (int i=0; i<4; i++)
 		{
 			bool key = i ? (ch.key & (1 << i)) != 0 : ch.keym1;
+			if (i ? (ch.drop & (1 << i)) != 0 : ch.dropm1)
+				ch.op[i].DropKey();
 			on |= ch.op[i].ClockEG(clock[(i + (c == 7)) >> 1], key, ch.reverb[i & 1], ex) << i;
 			if (ch.on & (1 << i))
 				ch.reverb[i & 1] = false;
@@ -519,6 +613,8 @@ void OPZ::Step()
 		if (start)
 			ch.reverb[0] = ch.reverb[1] = true;
 		ch.keym1 = ch.key & 1;
+		ch.dropm1 = ch.drop & 1;
+		ch.drop = 0;
 
 		if (mask_ & (1 << c))
 			continue;

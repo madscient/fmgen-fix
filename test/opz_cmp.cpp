@@ -124,7 +124,13 @@ private:
 class Fmgen
 {
 public:
-    Fmgen() { m_chip.Init(4000000, 62500); }
+    Fmgen()
+    {
+        m_chip.Init(4000000, 62500);
+        // リセットの後の LFO の位置を、模型に合わせる
+        m_chip.noise_.Clock();
+        for (auto& l : m_chip.lfo_) l.Clock(m_chip.noise_, false);
+    }
     void write(int addr, int data, Trace& t)
     {
         m_chip.SetReg(addr, data);
@@ -162,8 +168,21 @@ Result compare(const Writes& w, int samples, int skip = 4)
     Lle lle;
     Fmgen fmgen;
     size_t start = 0;
+    int reg38[8] = {};
     for (const auto& x : w)
     {
+        // 模型の 38h の bit2 (AM に使う LFO) は、1 つ次のチャンネルに効く。実チップは自分に効くので、
+        // 模型には 1 つ前のチャンネルの分として書く
+        if ((x.first & ~7) == 0x38)
+        {
+            const int c = x.first & 7, before = (c + 7) & 7;
+            reg38[c] = x.second;
+            lle.write(x.first, (x.second & ~4) | (reg38[(c + 1) & 7] & 4), r);
+            lle.write(0x38 + before, (reg38[before] & ~4) | (x.second & 4), r);
+            fmgen.write(x.first, x.second, d);
+            fmgen.run(WRITE_SAMPLES, d);
+            continue;
+        }
         if (x.first == wait)
         {
             lle.run(x.second, r);
@@ -187,15 +206,23 @@ Result compare(const Writes& w, int samples, int skip = 4)
     // 後から比べる
     Result out;
     const size_t end = d.left.size() - 8;
+    // 和が 16 ビットを越えたとき、模型は頭打ちにせず、符号と下の桁だけを残す。実チップは頭打ちに
+    // なるので、そのサンプルは見ない
+    auto differ = [](int dut, int ref) { return dut != ref && dut != 32704 && dut != -32768; };
     for (size_t i = start + skip; i < end; i++)
     {
         for (int s = 0; s < 32; s++)
             out.op[s] += d.op[s][i - 1] != r.op[s][i];
         if (i >= start + skip + 3)
-            out.out += d.left[i - 3] != r.left[i] || d.right[i - 3] != r.right[i];
+            out.out += differ(d.left[i - 3], r.left[i]) || differ(d.right[i - 3], r.right[i]);
     }
     if (gVerbose && !out.same())
     {
+        int shown = 0;
+        for (size_t i = start + skip + 3; i < end && shown < 6; i++)
+            if (differ(d.left[i - 3], r.left[i]) || differ(d.right[i - 3], r.right[i]))
+                printf("%s%d,%d/%d,%d", shown++ ? " " : "     左右 ", d.left[i - 3], d.right[i - 3], r.left[i], r.right[i]);
+        printf("  (%d サンプル)\n", out.out);
         for (int s = 0; s < 32; s++)
         {
             if (!out.op[s])
@@ -432,9 +459,118 @@ void song()
     }
 }
 
+// 2 つの LFO と、1Ch・1Eh の音量を掛けた乱数の曲。LFO のノイズ波形は入れない (opm_cmp の song と
+// 同じ理由)
+void modulation()
+{
+    int bad = 0;
+    const int count = 32;
+    for (int k = 0; k < count; k++)
+    {
+        std::mt19937 rng(k + 1);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        Writes w;
+        int t = 0;
+        auto put = [&](int a, int v) { w.push_back({ a, v }); t += (a & ~7) == 0x38 ? 2 * WRITE_SAMPLES : a == wait ? v : WRITE_SAMPLES; };
+        // LFO は 8 サンプルの枠で動く。効き始める時刻の差が出ないように、枠の中の決まった所で書く
+        auto lfo = [&](int a, int v, int at = 1) { const int pad = (at - t) & 7; if (pad) put(wait, pad); put(a, v); };
+        put(0x15, 1); put(0x0a, below(2) * 4);
+        lfo(0x09, 2); lfo(0x0f, below(32));
+        lfo(0x18, 0xa0 + below(0x50)); lfo(0x16, 0xa0 + below(0x50)); lfo(0x1b, below(3) | below(3) << 2);
+        lfo(0x19, 0x80 | below(128)); lfo(0x19, below(128));
+        lfo(0x17, 0x80 | below(128)); lfo(0x17, below(128));
+        lfo(0x09, 0);
+        for (int c = 0; c < 8; c++)
+        {
+            put(0x20 + c, below(256) & 0xc7); put(0x28 + c, below(128)); put(0x30 + c, below(256)); put(0x38 + c, below(256));
+        }
+        for (int o = 0; o < 32; o++)
+        {
+            put(0x40 + o, below(128)); put(0x60 + o, below(50)); put(0x80 + o, below(4) << 6 | (12 + below(20)));
+            put(0xa0 + o, below(8) << 5 | below(24)); put(0xc0 + o, below(4) << 6 | below(20)); put(0xe0 + o, below(256));
+        }
+        // 15h の bit0 が 0 の間は、2 つ目の LFO と音量に届かない
+        put(0x15, 0);
+        put(0x16, below(256)); put(0x17, below(256)); put(0x1c, below(256)); put(0x1e, below(256));
+        for (int c = 0; c < 8; c++) put(0x38 + c, below(256));
+        for (int o = 0; o < 32; o++) put(0xa0 + o, below(8) << 5 | below(24));
+        put(0x15, 1);
+        for (int i = 0; i < 40; i++)
+        {
+            const int c = below(8);
+            put(0x08, i < 8 ? 0x78 | i : !below(3) ? below(16) << 3 | c : 0x78 | c);
+            put(wait, below(below(3) ? 60 : 900));
+            if (!below(3)) put(below(2) ? 0x1c : 0x1e, below(256));
+            if (!below(3)) put(0x08, c);
+            // 波形を変え、LFO を頭に戻す
+            if (!below(4)) lfo(0x1b, below(3) | below(3) << 2 | below(4) << 4, 4);
+        }
+        // 書いた瞬間の数サンプルは、効き始める時刻の差なので見ない。LFO や位相の違いなら、続けてずれる
+        const Result r = compare(w, 400, 260);
+        const bool ng = r.out > 8 || *std::max_element(r.op, r.op + 32) > 4;
+        bad += ng;
+        if (ng)
+            verbose("   %d 曲目\n", k + 1);
+    }
+    judge("LFO と音量を掛けた乱数の曲", bad, count, "曲");
+}
+
+// 合成のレートと、チップの進み方。本来のレートに整数で渡したときは、1 サンプルも飛ばない
+void rate()
+{
+    int bad = 0;
+    const int rates[] = { 3579545 / 64, 3579545 / 64 + 1, 44100, 48000, 96000 };
+    for (int r : rates)
+    {
+        FM::OPZ chip;
+        chip.Init(3579545, r);
+        const int n = r * 4;
+        int jump = 0, step = 0;
+        unsigned last = chip.volume_count_;
+        for (int i = 0; i < n; i++)
+        {
+            FM::Sample b[2] = {};
+            chip.Mix(b, 1);
+            const int k = int(chip.volume_count_ - last);
+            last = chip.volume_count_;
+            step += k;
+            jump += k != 1;
+        }
+        const bool whole = r * 64 / 1000 == 3579545 / 1000;
+        const bool ng = whole ? jump != 0 : std::abs(step - 3579545. / 64 * 4) > 2;
+        verbose("     レート %d: 4 秒で %d サンプル進む。1 でない所 %d\n", r, step, jump);
+        bad += ng;
+    }
+    judge("合成のレート", bad, int(std::size(rates)), "通り");
+}
+
+// 離すのと鳴らすのを、サンプルを進めずに続けて書いたときも、鳴らし直すか。模型には書けない
+void retrigger()
+{
+    int bad = 0;
+    for (int s = 0; s < 4; s++)
+    {
+        FM::OPZ chip;
+        chip.Init(4000000, 62500);
+        auto run = [&](int n) { int peak = 0; while (n-- > 0) { FM::Sample b[2] = {}; chip.Mix(b, 1); peak = std::max(peak, std::abs(int(b[0]))); } return peak; };
+        for (const auto& x : Writes{ { 0x15, 1 }, { 0x0a, 4 }, { 0x20, 7 }, { 0x28, 0x4a }, { 0x30, 1 } }) chip.SetReg(x.first, x.second);
+        for (int i = 0; i < 4; i++)
+            for (const auto& x : Writes{ { 0x40, 1 }, { 0x60, i == s ? 0 : 127 }, { 0x80, 31 }, { 0xa0, 18 }, { 0xc0, 0 }, { 0xe0, 0xff } }) chip.SetReg(x.first + i * 8, x.second);
+        chip.SetReg(0x08, 0x78);
+        const int first = run(400);
+        run(4000);
+        const int faded = run(400);
+        chip.SetReg(0x08, 0x00); chip.SetReg(0x08, 0x78);
+        const int again = run(400);
+        verbose("     %d 番目: 鳴らした直後 %d、減衰 %d、鳴らし直し %d\n", s + 1, first, faded, again);
+        bad += !(first > 4000 && faded < first / 4 && again == first);
+    }
+    judge("同じ時刻の、離しと鳴らし直し", bad, 4, "個");
+}
+
 int usage()
 {
-    fprintf(stderr, "usage: opz_cmp [--only <wave|alg|pitch|env|slow|song>] [-v]\n");
+    fprintf(stderr, "usage: opz_cmp [--only <wave|alg|pitch|env|slow|song|lfo|rate|key>] [-v]\n");
     return 2;
 }
 
@@ -456,6 +592,7 @@ int main(int argc, char** argv)
     }
     const std::pair<const char*, void (*)()> groups[] = {
         { "wave", wave }, { "alg", algorithm }, { "pitch", pitch }, { "env", envelope }, { "slow", slow }, { "song", song },
+        { "lfo", modulation }, { "rate", rate }, { "key", retrigger },
     };
     for (const auto& g : groups)
         if (only.empty() || only == g.first)
