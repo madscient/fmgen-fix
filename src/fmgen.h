@@ -92,8 +92,6 @@ namespace FM
 		void	dbgStopPG() { pg_diff_ = 0; pg_diff_lfo_ = 0; }
 		
 	private:
-		typedef uint32 Counter;
-		
 		Chip*	chip_ = 0;
 		ISample	out_ = 0, out2_ = 0;
 		ISample in2_ = 0;
@@ -120,7 +118,7 @@ namespace FM
 	//	Envelop Generator ---------------------------------------------------
 		enum	EGPhase { next, attack, decay, sustain, release, off };
 		
-		void	EGCalc();
+		void	EGCalc(uint count);
 		void	EGStep();
 		void	ShiftPhase(EGPhase nextphase);
 		void	SSGShiftPhase(int mode);
@@ -134,14 +132,11 @@ namespace FM
 		uint	bn_ = 0;		// Block/Note
 		int		eg_level_ = 0;	// EG の出力値
 		int		eg_level_on_next_phase_ = 0;	// 次の eg_phase_ に移る値
-		int		eg_count_ = 0;		// EG の次の変移までの時間
-		int		eg_count_diff_ = 0;	// eg_count_ の差分
 		int		eg_out_ = 0;		// EG+TL を合わせた出力値
 		int		tl_out_ = 0;		// TL 分の出力値
 //		int		pm_depth_;		// PM depth
 //		int		am_depth_;		// AM depth
 		int		eg_rate_ = 0;
-		int		eg_curve_count_ = 0;
 		int		ssg_offset_ = 0;
 		int		ssg_vector_ = 0;
 		int		ssg_phase_ = 0;
@@ -168,14 +163,10 @@ namespace FM
 		bool	mute_ = false;
 		
 	//	Tables ---------------------------------------------------------------
-		static Counter rate_table[16];
 		static uint32 multable[4][16];
 
 		static const uint8 notetable[128];
 		static const int8 dttable[256];
-		static const int8 decaytable1[64][8];
-		static const int decaytable2[16];
-		static const int8 attacktable[64][8];
 		static const int ssgenvtable[8][2][3][2];
 
 		static uint	sinetable[1024];
@@ -253,6 +244,13 @@ namespace FM
 		int		GetPMV() { return pmv_; }
 		uint	GetRatio() { return ratio_; }
 
+		// [FmGenEngine] 追加。EG の時計。チップに 1 つで、全スロットが同じ時計で動く。
+		// 合成する 1 サンプルごとに Clock を、合成を省くときは省いた数だけ Skip を呼ぶ
+		void	Clock();
+		void	Skip(uint nsamples);
+		uint	GetEGTicks() { return eg_ticks_; }	// このサンプルで進んだ数
+		uint	GetEGCount() { return eg_count_; }	// 進んだ後の値
+
 	private:
 		void	MakeTable();
 
@@ -262,6 +260,10 @@ namespace FM
 		int		pmv_ = 0;
 		OpType	optype_ = typeN;
 		uint32	multable_[4][16] = {};
+
+		uint	eg_timer_ = 0;		// 次に進むまでに溜まった時間
+		uint	eg_count_ = 0;
+		uint	eg_ticks_ = 0;
 	};
 }
 

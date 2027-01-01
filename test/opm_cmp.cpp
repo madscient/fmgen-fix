@@ -20,6 +20,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -318,14 +319,13 @@ void rateVoice(Pair& p, int rate, bool attack)
 void envelope()
 {
     struct Group { const char* id; const char* what; bool attack; int lo, hi; double tol; };
-    // 時間の差は、エンベロープの 1 歩 (3 標本) の置き方の分を引いてから割合にする
     static const Group g[] = {
-        { "M7", "減衰の時間 (速さ 2〜5)",   false,  2,  5, 1.0 },
-        { "-",  "減衰の時間 (速さ 6〜59)",  false,  6, 59, 1.0 },
-        { "M6", "減衰の時間 (速さ 60〜63)", false, 60, 63, 1.0 },
-        { "M7", "アタックの時間 (速さ 2〜5)", true, 2, 5, 1.0 },
-        { "M9", "アタックの時間 (速さ 6〜59)", true, 6, 59, 1.0 },
-        { "M8", "アタックの時間 (速さ 60〜63)", true, 60, 63, 1.0 },
+        { "M7", "減衰の時間 (速さ 2〜5)",   false,  2,  5, 0 },
+        { "M19", "減衰の時間 (速さ 6〜59)",  false,  6, 59, 0 },
+        { "M6", "減衰の時間 (速さ 60〜63)", false, 60, 63, 0 },
+        { "M7", "アタックの時間 (速さ 2〜5)", true, 2, 5, 0 },
+        { "M9", "アタックの時間 (速さ 6〜59)", true, 6, 59, 0 },
+        { "M8", "アタックの時間 (速さ 60〜63)", true, 60, 63, 0 },
     };
     for (const Group& e : g)
     {
@@ -340,13 +340,77 @@ void envelope()
             const int a = reach(p, true, e.attack, limit), b = reach(p, false, e.attack, limit);
             double diff = 1000;
             if (a >= 0 && b >= 0)
-                diff = std::max(0, std::abs(a - b) - 3) * 100. / std::max(b, 3);
+                diff = std::abs(a - b) * 100. / std::max(b, 3);
             verbose("     %s %2d: %d / %d\n", e.attack ? "アタック" : "減衰", rate, a, b);
             if (diff > worst)
                 worst = diff, at = rate;
         }
         judge(e.id, e.what, worst, e.tol, "%", worst > e.tol ? "速さ %d" : "", at);
     }
+}
+
+// 乱数で鳴らし、離し、鳴っている途中で値を変えて、減衰量を 1 標本ずつ比べる
+void envelopeTrace()
+{
+    int bad = 0, total = 0, first = -1;
+    for (uint32_t seed = 1; seed <= 20; seed++)
+    {
+        std::mt19937 rng(seed);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        Pair p;
+        p.voice(20, 10, 8, 8, 1, 0x4a);
+        std::string history;        // 食い違ったときに -v で出す、直前までの操作
+        int pd = 1023, pr = 1023;
+        bool same = true;
+        auto note = [&](const char* fmt, int a, int b) {
+            char t[40];
+            snprintf(t, sizeof(t), fmt, a, b);
+            history += t;
+            if (history.size() > 240)
+                history.erase(0, history.find(' ', history.size() - 240) + 1);
+        };
+        auto set = [&](int a, int v) { p.w(a, v); note("%02X=%02X ", a, v); };
+        for (int k = 0; k < 400; k++)
+        {
+            for (int i = below(4); i > 0; i--)
+            {
+                switch (below(6))
+                {
+                case 0: set(0x98, below(4) << 6 | below(32)); break;
+                case 1: set(0xb8, below(32)); break;
+                case 2: set(0xd8, below(4) << 6 | below(32)); break;
+                case 3: set(0xf8, below(256)); break;
+                case 4: set(0x28, below(128)); break;
+                case 5: set(0x78, below(128)); break;
+                }
+            }
+            if (below(3))
+                set(0x08, below(2) ? 0x40 : 0x00);
+            // 離すのと鳴らすのを 1 標本の間に書いた場合は見ない。ymfm は何も起きず、fmgen は鳴らし直す。
+            // 実機では書き込みの間隔がそれより長い
+            const int wait = 2 + (below(8) ? below(60) : below(3000));
+            for (int n = 0; n < wait; n++)
+            {
+                p.step();
+                total++;
+                const int d = p.d->eg(), r = p.r->eg();
+                if (d != r)
+                {
+                    bad++;
+                    if (first < 0)
+                        first = total;
+                    if (same)
+                        verbose("     食い違い: 種 %u、最後の操作から %d 標本、減衰量 %d→%d / %d→%d、操作 %s\n",
+                                seed, n, pd, d, pr, r, history.c_str());
+                }
+                same = d == r;
+                pd = d;
+                pr = r;
+            }
+            note("(%d) ", wait, 0);
+        }
+    }
+    judge("M19", "エンベロープの軌跡 (乱数の書き込み)", bad * 100. / total, 0, "%", bad ? "食い違った標本 %d / %d、最初は %d" : "", bad, total, first);
 }
 
 void rekey()
@@ -371,7 +435,7 @@ void rekey()
         verbose("     打ち直し AR %d 待ち %d: 減衰量の最大 %d / %d\n", ar, wait, md, mr);
         worst = std::max(worst, std::abs(md - mr) * 96. / 1024);
     }
-    judge("-", "打ち直しの後の、いちばん小さい音", worst, 1.0, "dB");
+    judge("-", "打ち直しの後の、いちばん小さい音", worst, 0, "dB");
 }
 
 void lfo()
@@ -469,6 +533,23 @@ void lfo()
         }
     }
     judge("M1", "PM の、音域の端での頭打ち", edge, 0.01, "セント");
+
+    // 鳴っていない間も LFO が進むか。黙らせてから鳴らし、AM の位置を比べる
+    double silent = 0;
+    for (int wait : { 100, 1777, 5000 })
+    {
+        Pair p;
+        p.voice(31, 0x80, 0, 15, 0, 0x4a);
+        p.w(0x18, 0xd8); p.w(0x1b, 0); p.w(0x19, 0x7f); p.w(0x38, 0x03);
+        p.run(wait);
+        p.on();
+        for (int i = 0; i < 6000; i++)
+        {
+            p.step();
+            silent = std::max(silent, std::fabs(p.d->amDb() - p.r->amDb()));
+        }
+    }
+    judge("M20", "鳴っていない間の LFO の進み", silent, 0.01, "dB");
 
     // LFO を止めるビット (テストレジスタの bit1) を立てたままの、AM の掛かり方
     double hold = 0;
@@ -712,6 +793,7 @@ int main(int argc, char** argv)
     pitch();
     ksr();
     envelope();
+    envelopeTrace();
     rekey();
     lfo();
     noise();

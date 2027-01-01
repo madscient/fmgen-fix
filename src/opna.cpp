@@ -362,6 +362,7 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 		for (Sample* dest = fm; dest < limit; dest+=2)
 		{
 			ISample s = 0;
+			chip.Clock();	// [FmGenEngine] 追加
 			if (actch & 0x01) s  = ch[0].Calc();
 			if (actch & 0x04) s += ch[1].Calc();
 			if (actch & 0x10) s += ch[2].Calc();
@@ -370,6 +371,8 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 			StoreSample(dest[1], s);
 		}
 	}
+	else
+		chip.Skip(nsamples);	// [FmGenEngine] 追加
 #undef IStoSample
 }
 
@@ -1035,6 +1038,8 @@ void OPNABase::FMMix(Sample* buffer, int nsamples)
 		{
 			Mix6(buffer, nsamples, act);
 		}
+		else
+			chip.Skip(nsamples);	// [FmGenEngine] 追加
 	}
 }
 
@@ -1115,6 +1120,7 @@ void OPNABase::Mix6(Sample* buffer, int nsamples, int activech)
 	for (Sample* dest = buffer; dest < limit; dest+=2)
 	{
 		ibuf[1] = ibuf[2] = ibuf[3] = 0;
+		chip.Clock();	// [FmGenEngine] 追加
 		if (activech & 0xaaa)
 			LFO(), MixSubSL(activech, idest);
 		else

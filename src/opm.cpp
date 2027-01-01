@@ -473,6 +473,7 @@ void OPM::Mix(Sample* buffer, int nsamples)
 		for (Sample* dest = buffer; dest < limit; dest+=2)
 		{
 			ibuf[1] = ibuf[2] = ibuf[3] = 0;
+			chip.Clock();
 			if (activech & 0xaaaa)
 				LFO(), MixSubL(activech, idest);
 			else
@@ -481,6 +482,12 @@ void OPM::Mix(Sample* buffer, int nsamples)
 			StoreSample(dest[0], IStoSample(ibuf[1] + ibuf[3]));
 			StoreSample(dest[1], IStoSample(ibuf[2] + ibuf[3]));
 		}
+	}
+	else
+	{
+		// [FmGenEngine] 追加。鳴っていない間も、EG の時計と LFO は進む
+		chip.Skip(nsamples);
+		lfo_count_ += (unsigned long long)lfo_count_diff_ * nsamples;
 	}
 #undef IStoSample
 }

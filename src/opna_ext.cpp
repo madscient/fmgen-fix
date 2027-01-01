@@ -235,6 +235,7 @@ void OPN2::Mix(Sample* buffer, int nsamples)
         // DAC モード: CH6 を DAC 出力で置き換え
         for (Sample* dest = buffer; dest < limit; dest += 2) {
             ISample s = 0;
+            chip.Clock();
             if (act & 0x001) s  = ch[0].Calc();
             if (act & 0x004) s += ch[1].Calc();
             if (act & 0x010) s += ch[2].Calc();
@@ -248,6 +249,7 @@ void OPN2::Mix(Sample* buffer, int nsamples)
     } else if (act) {
         for (Sample* dest = buffer; dest < limit; dest += 2) {
             ISample s = 0;
+            chip.Clock();
             if (act & 0x001) s  = ch[0].Calc();
             if (act & 0x004) s += ch[1].Calc();
             if (act & 0x010) s += ch[2].Calc();
@@ -258,6 +260,8 @@ void OPN2::Mix(Sample* buffer, int nsamples)
             StoreSample(dest[0], s);
             StoreSample(dest[1], s);
         }
+    } else {
+        chip.Skip(nsamples);
     }
 #undef OPN2_IStoSample
 }

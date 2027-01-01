@@ -31,7 +31,7 @@
 
 // ---------------------------------------------------------------------------
 
-#define FM_EG_BOTTOM 955
+#define FM_EG_BOTTOM 0x3ff	// [FmGenEngine] 955 から変更。チップの EG の端の値
 
 // ---------------------------------------------------------------------------
 //	Table/etc
@@ -68,83 +68,6 @@ namespace FM
 		-10,-12,-12,-14,-16,-16,-18,-20,-22,-24,-26,-28,-32,-32,-32,-32,
 		 -4, -4, -4, -4, -4, -6, -6, -6, -8, -8, -8,-10,-10,-12,-12,-14,
 		-16,-16,-18,-20,-22,-24,-26,-28,-32,-34,-38,-40,-44,-44,-44,-44,
-	};
-
-	const int8 Operator::decaytable1[64][8] = 
-	{
-		0, 0, 0, 0, 0, 0, 0, 0,		0, 0, 0, 0, 0, 0, 0, 0,
-		1, 1, 1, 1, 1, 1, 1, 1,		1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1,		1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 0, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 0, 1, 0, 1, 0, 1, 0,		1, 1, 1, 0, 1, 0, 1, 0,
-		1, 1, 1, 0, 1, 1, 1, 0,		1, 1, 1, 1, 1, 1, 1, 0,
-		1, 1, 1, 1, 1, 1, 1, 1,		2, 1, 1, 1, 2, 1, 1, 1,
-		2, 1, 2, 1, 2, 1, 2, 1,		2, 2, 2, 1, 2, 2, 2, 1,
-		2, 2, 2, 2, 2, 2, 2, 2,		4, 2, 2, 2, 4, 2, 2, 2,	
-		4, 2, 4, 2, 4, 2, 4, 2,		4, 4, 4, 2, 4, 4, 4, 2,
-		4, 4, 4, 4, 4, 4, 4, 4,		8, 4, 4, 4, 8, 4, 4, 4,	
-		8, 4, 8, 4, 8, 4, 8, 4,		8, 8, 8, 4, 8, 8, 8, 4,
-		16,16,16,16,16,16,16,16,	16,16,16,16,16,16,16,16,
-		16,16,16,16,16,16,16,16,	16,16,16,16,16,16,16,16,
-	};
-
-	const int Operator::decaytable2[16] = 
-	{
-		1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2047, 2047, 2047, 2047, 2047
-	};
-
-	const int8 Operator::attacktable[64][8] = 
-	{
-		-1,-1,-1,-1,-1,-1,-1,-1,	-1,-1,-1,-1,-1,-1,-1,-1,
-		 4, 4, 4, 4, 4, 4, 4, 4,	 4, 4, 4, 4, 4, 4, 4, 4,
-		 4, 4, 4, 4, 4, 4, 4, 4,	 4, 4, 4, 4, 4, 4, 4, 4,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4,-1, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4,-1, 4,-1, 4,-1, 4,-1,	 4, 4, 4,-1, 4,-1, 4,-1,
-		 4, 4, 4,-1, 4, 4, 4,-1,	 4, 4, 4, 4, 4, 4, 4,-1,
-		 4, 4, 4, 4, 4, 4, 4, 4,	 3, 4, 4, 4, 3, 4, 4, 4,
-		 3, 4, 3, 4, 3, 4, 3, 4,	 3, 3, 3, 4, 3, 3, 3, 4,
-		 3, 3, 3, 3, 3, 3, 3, 3,	 2, 3, 3, 3, 2, 3, 3, 3,
-		 2, 3, 2, 3, 2, 3, 2, 3,	 2, 2, 2, 3, 2, 2, 2, 3,
-		 2, 2, 2, 2, 2, 2, 2, 2,	 1, 2, 2, 2, 1, 2, 2, 2,
-		 1, 2, 1, 2, 1, 2, 1, 2,	 1, 1, 1, 2, 1, 1, 1, 2,
-		 0, 0, 0, 0, 0, 0, 0, 0,	 0, 0 ,0, 0, 0, 0, 0, 0,
-		 0, 0, 0, 0, 0, 0, 0, 0,	 0, 0 ,0, 0, 0, 0, 0, 0,
 	};
 
 	const int Operator::ssgenvtable[8][2][3][2] =
@@ -302,8 +225,6 @@ void FM::Operator::Reset()
 	// EG part
 	tl_ = tl_latch_ = 127;
 	ShiftPhase(off);
-	eg_count_ = 0;
-	eg_curve_count_ = 0;
 	ssg_phase_ = 0;
 
 	// PG part
@@ -455,16 +376,19 @@ void Operator::ShiftPhase(EGPhase nextphase)
 			ssg_offset_ = table[0] * 0x200;
 			ssg_vector_ = table[1];
 		}
-		if ((ar_ + key_scale_rate_) < 62)
+		// [FmGenEngine] 62 以上なら一度に最大にする。次の段階には EGCalc で移る (SSG-EG は元のまま)
+		if ((ar_ + key_scale_rate_) < 62 || !ssg_type_)
 		{
 			SetEGRate(ar_ ? Min(63, ar_ + key_scale_rate_) : 0);
+			if (eg_rate_ >= 62)
+				eg_level_ = 0;
 			eg_phase_ = attack;
 			break;
 		}
 	case decay:			// Decay Phase
+		eg_level_ = 0;
 		if (sl_)
 		{
-			eg_level_ = 0;
 			eg_level_on_next_phase_ = ssg_type_ ? Min(sl_ * 8, 0x200) : sl_ * 8;
 
 			SetEGRate(dr_ ? Min(63, dr_ + key_scale_rate_) : 0);
@@ -472,7 +396,9 @@ void Operator::ShiftPhase(EGPhase nextphase)
 			break;
 		}
 	case sustain:		// Sustain Phase
-		eg_level_ = sl_ * 8;
+		// [FmGenEngine] SL を行き過ぎた分は戻さない (SSG-EG は元のまま)
+		if (ssg_type_)
+			eg_level_ = sl_ * 8;
 		eg_level_on_next_phase_ = ssg_type_ ? 0x200 : 0x400;
 
 		SetEGRate(sr_ ? Min(63, sr_ + key_scale_rate_) : 0);
@@ -547,37 +473,60 @@ inline void Operator::EGUpdate()
 inline void Operator::SetEGRate(uint rate)
 {
 	eg_rate_ = rate;
-	eg_count_diff_ = decaytable2[rate / 4] * chip_->GetRatio();
+}
+
+//	[FmGenEngine] 追加。EG の 1 回の変化量 (0-8)
+//	8 回で一巡し、rate の下位 2 ビットで、多く進む回が決まる (bit n が n 回目)。
+//	rate 48 からは毎回進み、4 増えるごとに量が倍になる
+static inline int EGIncrement(uint rate, uint step)
+{
+	static const uint8 slow[4] = { 0xaa, 0xba, 0xee, 0xfe };
+	static const uint8 fast[4] = { 0x00, 0x88, 0xaa, 0xee };
+	if (rate >= 60)
+		return 8;
+	if (rate >= 48)
+		return (1 << ((rate - 48) >> 2)) << ((fast[rate & 3] >> step) & 1);
+	if (rate >= 8)
+		return (slow[rate & 3] >> step) & 1;
+	// 遅い側の端は、下位 2 ビットの規則から外れる
+	return rate < 2 ? 0 : (slow[rate < 6 ? 0 : 2] >> step) & 1;
 }
 
 //	EG 計算
-void FM::Operator::EGCalc()
+//	[FmGenEngine] 回数を自分で数えず、チップに 1 つの時計の値 (count) から決める
+void FM::Operator::EGCalc(uint count)
 {
-	eg_count_ = (2047 * 3) << FM_RATIOBITS;				// ##この手抜きは再現性を低下させる
-	
+	// 段階を移るかは、時計が進むときに、その時点の設定で決める
+	if (eg_phase_ == attack && eg_level_ == 0)
+		ShiftPhase(decay);
+	if (eg_phase_ == decay && !ssg_type_ && eg_level_ >= eg_level_on_next_phase_)
+		ShiftPhase(sustain);
+
+	uint shift = eg_rate_ >> 2;
+	if ((count << shift) & 0x7ff)
+		return;
+	int inc = EGIncrement(eg_rate_, (shift < 11 ? count >> (11 - shift) : count) & 7);
+
 	if (eg_phase_ == attack)
 	{
-		int c = attacktable[eg_rate_][eg_curve_count_ & 7];
-		if (c >= 0)
-		{
-			eg_level_ -= 1 + (eg_level_ >> c);
-			if (eg_level_ <= 0)
-				ShiftPhase(decay);
-		}
+		// rate 62 からは、キーオンのときに一度に最大になる。アタックの途中で 62 以上に
+		// 変えると、進まなくなる
+		if (inc && eg_rate_ < 62)
+			eg_level_ -= ((eg_level_ + 1) * inc + 15) >> 4;
 		EGUpdate();
 	}
 	else
 	{
 		if (!ssg_type_)
 		{
-			eg_level_ += decaytable1[eg_rate_][eg_curve_count_ & 7];
-			if (eg_level_ >= eg_level_on_next_phase_)
+			eg_level_ += inc;
+			if (eg_phase_ != decay && eg_level_ >= eg_level_on_next_phase_)
 				ShiftPhase(EGPhase(eg_phase_+1));
 			EGUpdate();
 		}
 		else
 		{
-			eg_level_ += 4 * decaytable1[eg_rate_][eg_curve_count_ & 7];
+			eg_level_ += 4 * inc;
 			if (eg_level_ >= eg_level_on_next_phase_)
 			{
 				EGUpdate();
@@ -596,16 +545,12 @@ void FM::Operator::EGCalc()
 			}
 		}
 	}
-	eg_curve_count_++;
 }
 
 inline void FM::Operator::EGStep()
 {
-	eg_count_ -= eg_count_diff_;
-
-	// EG の変化は全スロットで同期しているという噂もある
-	if (eg_count_ <= 0)
-		EGCalc();
+	for (uint n = chip_->GetEGTicks(); n > 0; n--)
+		EGCalc(chip_->GetEGCount() - n + 1);
 }
 
 //	PG 計算
