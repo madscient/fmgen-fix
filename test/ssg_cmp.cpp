@@ -226,7 +226,9 @@ void level()
     judge("S4", "固定音量の段", worst, 0.5, "dB", at);
 }
 
-// トーンもノイズも切って、音量だけを動かしたときの振れ幅。音量で波形を作る鳴らし方 (PCM) で効く
+// トーンもノイズも切って、音量だけを動かしたときの振れ幅。音量で波形を作る鳴らし方 (PCM) で効く。
+// fmgen は矩形波を上下に振り分けて出すので、0 から上にだけ振れるチップの -1/2 倍になる。直さないと決めた違いで、
+// ここでは、その形のままかを見る
 void dac()
 {
     auto jump = [](auto s, double full) {
@@ -237,7 +239,7 @@ void dac()
         return (s->step() - a) / full;
     };
     const double a = jump(std::make_unique<Dut>(), fullSwing<Dut>()), b = jump(std::make_unique<Ref>(), fullSwing<Ref>());
-    judge("S5", "トーンを切って音量を動かした振れ幅 (トーンの振れ幅に対して)", std::fabs(a - b), 0.05, "", text("%.2f / %.2f", a, b, 0));
+    judge("S5", "トーンを切って音量を動かした振れ幅 (相手の -1/2 倍から)", std::fabs(a + b / 2), 0.05, "", text("%.2f / %.2f", a, b, 0));
 }
 
 // 32 段のエンベロープ。トーンとノイズを切って、階段をそのまま見る
