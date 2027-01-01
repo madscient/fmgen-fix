@@ -286,14 +286,39 @@ inline void FM::Operator::SetPitch(int pitch)
 	PARAMCHANGE(1);
 }
 
-//	[FmGenEngine] 追加。OPM 系の Phase 差分値。pm は LFO の揺れ
+//	[FmGenEngine] 追加。OPM 系の音程に、LFO の揺れ pm を足す。DT1 と KSR を決めるキーコードも、
+//	揺れを足した後の音程から取る。音域の下端を越えた揺れは、DT2 を足す前に 0 で止まる。
 //	チップの位相は 2^20 で 1 周、MUL は 0.5 倍を表すために 2 倍で持ち、後で半分にする。
 //	その切り捨てまで合わせてから、fmgen の単位 (2^(20+PGBITS) で 1 周) に直す
-inline uint32 FM::Operator::PGDiffM(int pm)
+void FM::Operator::SetPM(int pm)
 {
-	uint step = OPMPitch::Step(pitch_ + OPMPitch::DT2(detune2_) + pm) + dt1_;
+	pm_ = pm;
+	int pitch = Max(0, pitch_ + pm) + OPMPitch::DT2(detune2_);
+	bn_ = OPMPitch::KeyCode(pitch);
+	uint step = OPMPitch::Step(pitch) + dttable[detune_ + bn_] / 2;
 	step = step * (multiple_ ? multiple_ * 2 : 1) >> 1;
-	return step * (chip_->GetRatio() << (FM_PGBITS - FM_RATIOBITS));
+	pg_diff_ = step * (chip_->GetRatio() << (FM_PGBITS - FM_RATIOBITS));
+	key_scale_rate_ = bn_ >> (3-ks_);
+}
+
+//	[FmGenEngine] 追加。今の段階の速さを、今の KSR で決め直す
+void FM::Operator::UpdateEGRate()
+{
+	switch (eg_phase_)
+	{
+	case attack:
+		SetEGRate(ar_ ? Min(63, ar_ + key_scale_rate_) : 0);
+		break;
+	case decay:
+		SetEGRate(dr_ ? Min(63, dr_ + key_scale_rate_) : 0);
+		break;
+	case sustain:
+		SetEGRate(sr_ ? Min(63, sr_ + key_scale_rate_) : 0);
+		break;
+	case release:
+		SetEGRate(Min(63, rr_ + key_scale_rate_));
+		break;
+	}
 }
 
 
@@ -306,37 +331,21 @@ void Operator::Prepare()
 		//	PG Part
 		if (type_ == typeM)
 		{
-			bn_ = OPMPitch::KeyCode(pitch_ + OPMPitch::DT2(detune2_));
-			dt1_ = dttable[detune_ + bn_] / 2;
-			pg_diff_ = PGDiffM(0);
-			pg_diff_pm_ = PGDiffM(pm_);
+			SetPM(ms_ & 7 ? pm_ : 0);
 		}
 		else
 		{
 			pg_diff_ = (dp_ + dttable[detune_ + bn_]) * chip_->GetMulValue(detune2_, multiple_);
 			pg_diff_lfo_ = pg_diff_ >> 11;
+			key_scale_rate_ = bn_ >> (3-ks_);
 		}
 
 		// EG Part
-		key_scale_rate_ = bn_ >> (3-ks_);
 		tl_out_ = mute_ ? 0x3ff : tl_ * 8;
 		
-		switch (eg_phase_)
-		{
-		case attack:
-			SetEGRate(ar_ ? Min(63, ar_ + key_scale_rate_) : 0);
-			break;
-		case decay:
-			SetEGRate(dr_ ? Min(63, dr_ + key_scale_rate_) : 0);
+		if (eg_phase_ == decay)
 			eg_level_on_next_phase_ = sl_ * 8;
-			break;
-		case sustain:
-			SetEGRate(sr_ ? Min(63, sr_ + key_scale_rate_) : 0);
-			break;
-		case release:
-			SetEGRate(Min(63, rr_ + key_scale_rate_));
-			break;
-		}
+		UpdateEGRate();
 
 		// SSG-EG
 		if (ssg_type_ && (eg_phase_ != release))
@@ -577,10 +586,10 @@ inline uint32 FM::Operator::PGCalcL()
 	{
 		if (pm_ != chip_->GetPMV())
 		{
-			pm_ = chip_->GetPMV();
-			pg_diff_pm_ = PGDiffM(pm_);
+			SetPM(chip_->GetPMV());
+			UpdateEGRate();
 		}
-		pg_count_ += pg_diff_pm_;
+		pg_count_ += pg_diff_;
 	}
 	else
 		pg_count_ += pg_diff_ + ((pg_diff_lfo_ * chip_->GetPMV()) >> 5);// & -(1 << (2+IS2EC_SHIFT)));
@@ -589,41 +598,15 @@ inline uint32 FM::Operator::PGCalcL()
 }
 
 //	OP 計算
-//	in: ISample (最大 8π)
-inline FM::ISample FM::Operator::Calc(ISample in)
+//	[FmGenEngine] LFO の有無とフィードバックで 4 つに分かれていたものをまとめた
+template<bool lfo>
+inline FM::ISample FM::Operator::Calc(int mod)
 {
+	uint32 pg = lfo ? PGCalcL() : PGCalc();
 	EGStep();
+	int pgin = int(pg >> (20+FM_PGBITS-FM_OPSINBITS)) + mod;
 	out2_ = out_;
-
-	int pgin = PGCalc() >> (20+FM_PGBITS-FM_OPSINBITS);
-	pgin += in >> (20+FM_PGBITS-FM_OPSINBITS-(2+IS2EC_SHIFT));
-	out_ = LogToLin(eg_out_ + SINE(pgin));
-
-	dbgopout_ = out_;
-	return out_;
-}
-
-inline FM::ISample FM::Operator::CalcL(ISample in)
-{
-	EGStep();
-
-	int pgin = PGCalcL() >> (20+FM_PGBITS-FM_OPSINBITS);
-	pgin += in >> (20+FM_PGBITS-FM_OPSINBITS-(2+IS2EC_SHIFT));
-	out_ = LogToLin(eg_out_ + SINE(pgin) + ams_[chip_->GetAML()]);
-
-	dbgopout_ = out_;
-	return out_;
-}
-
-inline FM::ISample FM::Operator::CalcN(uint noise)
-{
-	EGStep();
-	
-	int lv = Max(0, 0x3ff - (tl_out_ + eg_level_)) << 1;
-	
-	// noise & 1 ? lv : -lv と等価 
-	noise = (noise & 1) - 1;
-	out_ = (lv + noise) ^ noise;
+	out_ = LogToLin(eg_out_ + SINE(pgin) + (lfo ? ams_[chip_->GetAML()] : 0));
 
 	dbgopout_ = out_;
 	return out_;
@@ -631,40 +614,25 @@ inline FM::ISample FM::Operator::CalcN(uint noise)
 
 //	OP (FB) 計算
 //	Self Feedback の変調最大 = 4π
+template<bool lfo>
 inline FM::ISample FM::Operator::CalcFB(uint fb)
 {
-	EGStep();
-
-	ISample in = out_ + out2_;
-	out2_ = out_;
-
-	int pgin = PGCalc() >> (20+FM_PGBITS-FM_OPSINBITS);
-	if (fb < 31)
-	{
-		pgin += ((in << (1 + IS2EC_SHIFT)) >> fb) >> (20+FM_PGBITS-FM_OPSINBITS);
-	}
-	out_ = LogToLin(eg_out_ + SINE(pgin));
-	dbgopout_ = out2_;
-
-	return out2_;
+	return Calc<lfo>(fb < 31 ? (out_ + out2_) >> (fb + 2) : 0);
 }
 
-inline FM::ISample FM::Operator::CalcFBL(uint fb)
+//	[FmGenEngine] ノイズ。減衰量は 4 刻みで効き、AM も掛かる。noise & 1 ? lv : ~lv
+template<bool lfo>
+inline FM::ISample FM::Operator::CalcN(uint noise)
 {
+	lfo ? PGCalcL() : PGCalc();
 	EGStep();
-	
-	ISample in = out_ + out2_;
+
+	int eg = (eg_out_ + (lfo ? ams_[chip_->GetAML()] : 0)) >> (1 + 2);
+	int lv = (0xff - (Min(eg, 0x3ff) >> 2)) << 3;
 	out2_ = out_;
+	out_ = eg < 0x3ff ? lv ^ ((noise & 1) - 1) : 0;
 
-	int pgin = PGCalcL() >> (20+FM_PGBITS-FM_OPSINBITS);
-	if (fb < 31)
-	{
-		pgin += ((in << (1 + IS2EC_SHIFT)) >> fb) >> (20+FM_PGBITS-FM_OPSINBITS);
-	}
-
-	out_ = LogToLin(eg_out_ + SINE(pgin) + ams_[chip_->GetAML()]);
 	dbgopout_ = out_;
-
 	return out_;
 }
 
@@ -747,168 +715,79 @@ void Channel4::SetCSMKey(bool on, bool hold)
 //	アルゴリズムを設定
 void Channel4::SetAlgorithm(uint algo)
 {
-	static const uint8 table1[8][6] = 
-	{
-		{ 0, 1, 1, 2, 2, 3 },	{ 1, 0, 0, 1, 1, 2 },
-		{ 1, 1, 1, 0, 0, 2 },	{ 0, 1, 2, 1, 1, 2 },
-		{ 0, 1, 2, 2, 2, 1 },	{ 0, 1, 0, 1, 0, 1 },
-		{ 0, 1, 2, 1, 2, 1 },	{ 1, 0, 1, 0, 1, 0 },
-	};
-
-	in [0] = &buf[table1[algo][0]];
-	out[0] = &buf[table1[algo][1]];
-	in [1] = &buf[table1[algo][2]];
-	out[1] = &buf[table1[algo][3]];
-	in [2] = &buf[table1[algo][4]];
-	out[2] = &buf[table1[algo][5]];
-
-	op[0].ResetFB();
 	algo_ = algo;
 }
 
-//  合成
-ISample Channel4::Calc()
+//	合成
+//	[FmGenEngine] オペレータの間の遅れを、チップの計算の順に合わせた。
+//	チップは 1 サンプルの間に M1・M2・C1・C2 の順に計算し、結果は 2 つ後のオペレータから
+//	使える。M1 → M2、C1 → M2、C1 → C2 は間に合わないので、前のサンプルの値を使う。
+//	op[] は M1・C1・M2・C2 の順 (OPN では S1・S2・S3・S4)
+template<bool lfo, bool noisy>
+inline ISample Channel4::CalcAll(uint noise)
 {
-	int r;
+	if (lfo)
+		SetPMV();
+
+	ISample pm1 = op[0].Out(), pc1 = op[1].Out();
+	ISample m1 = op[0].CalcFB<lfo>(fb);
+	ISample c1, m2;
+	int mod;			// C2 への入力
 	switch (algo_)
 	{
 	case 0:
-		op[2].Calc(op[1].Out());
-		op[1].Calc(op[0].Out());
-		r = op[3].Calc(op[2].Out());
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(m1 >> 1);
+		m2 = op[2].Calc<lfo>(pc1 >> 1);
+		mod = m2 >> 1;
 		break;
 	case 1:
-		op[2].Calc(op[0].Out() + op[1].Out());
-		op[1].Calc(0);
-		r = op[3].Calc(op[2].Out());
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(0);
+		m2 = op[2].Calc<lfo>((pm1 + pc1) >> 1);
+		mod = m2 >> 1;
 		break;
 	case 2:
-		op[2].Calc(op[1].Out());
-		op[1].Calc(0);
-		r = op[3].Calc(op[0].Out() + op[2].Out());
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(0);
+		m2 = op[2].Calc<lfo>(pc1 >> 1);
+		mod = (m1 + m2) >> 1;
 		break;
 	case 3:
-		op[2].Calc(0);
-		op[1].Calc(op[0].Out());
-		r = op[3].Calc(op[1].Out() + op[2].Out());
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(m1 >> 1);
+		m2 = op[2].Calc<lfo>(0);
+		mod = (pc1 + m2) >> 1;
 		break;
 	case 4:
-		op[2].Calc(0);
-		r = op[1].Calc(op[0].Out());
-		r += op[3].Calc(op[2].Out());
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(m1 >> 1);
+		m2 = op[2].Calc<lfo>(0);
+		mod = m2 >> 1;
 		break;
 	case 5:
-		r =  op[2].Calc(op[0].Out());
-		r += op[1].Calc(op[0].Out());
-		r += op[3].Calc(op[0].Out());
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(m1 >> 1);
+		m2 = op[2].Calc<lfo>(pm1 >> 1);
+		mod = m1 >> 1;
 		break;
 	case 6:
-		r  = op[2].Calc(0);
-		r += op[1].Calc(op[0].Out());
-		r += op[3].Calc(0);
-		op[0].CalcFB(fb);
+		c1 = op[1].Calc<lfo>(m1 >> 1);
+		m2 = op[2].Calc<lfo>(0);
+		mod = 0;
 		break;
-	case 7:
-		r  = op[2].Calc(0);
-		r += op[1].Calc(0);
-		r += op[3].Calc(0);
-		r += op[0].CalcFB(fb);
+	default:
+		c1 = op[1].Calc<lfo>(0);
+		m2 = op[2].Calc<lfo>(0);
+		mod = 0;
 		break;
 	}
-	return r;
+	ISample c2 = noisy ? op[3].CalcN<lfo>(noise) : op[3].Calc<lfo>(mod);
+
+	outm1_ = algo_ == 7 ? m1 : 0;
+	outm2_ = algo_ >= 5 ? m2 : 0;
+	outc1_ = algo_ >= 4 ? c1 : 0;
+	outc2_ = c2;
+	return outm1_ + outm2_ + outc1_ + outc2_;
 }
 
-//  合成
-ISample Channel4::CalcL()
-{
-	SetPMV();
-
-	int r;
-	switch (algo_)
-	{
-	case 0:
-		op[2].CalcL(op[1].Out());
-		op[1].CalcL(op[0].Out());
-		r = op[3].CalcL(op[2].Out());
-		op[0].CalcFBL(fb);
-		break;
-	case 1:
-		op[2].CalcL(op[0].Out() + op[1].Out());
-		op[1].CalcL(0);
-		r = op[3].CalcL(op[2].Out());
-		op[0].CalcFBL(fb);
-		break;
-	case 2:
-		op[2].CalcL(op[1].Out());
-		op[1].CalcL(0);
-		r = op[3].CalcL(op[0].Out() + op[2].Out());
-		op[0].CalcFBL(fb);
-		break;
-	case 3:
-		op[2].CalcL(0);
-		op[1].CalcL(op[0].Out());
-		r = op[3].CalcL(op[1].Out() + op[2].Out());
-		op[0].CalcFBL(fb);
-		break;
-	case 4:
-		op[2].CalcL(0);
-		r = op[1].CalcL(op[0].Out());
-		r += op[3].CalcL(op[2].Out());
-		op[0].CalcFBL(fb);
-		break;
-	case 5:
-		r =  op[2].CalcL(op[0].Out());
-		r += op[1].CalcL(op[0].Out());
-		r += op[3].CalcL(op[0].Out());
-		op[0].CalcFBL(fb);
-		break;
-	case 6:
-		r  = op[2].CalcL(0);
-		r += op[1].CalcL(op[0].Out());
-		r += op[3].CalcL(0);
-		op[0].CalcFBL(fb);
-		break;
-	case 7:
-		r  = op[2].CalcL(0);
-		r += op[1].CalcL(0);
-		r += op[3].CalcL(0);
-		r += op[0].CalcFBL(fb);
-		break;
-	}
-	return r;
-}
-
-//  合成
-ISample Channel4::CalcN(uint noise)
-{
-	buf[1] = buf[2] = buf[3] = 0;
-
-	buf[0] = op[0].out_; op[0].CalcFB(fb);
-	*out[0] += op[1].Calc(*in[0]);
-	*out[1] += op[2].Calc(*in[1]);
-	int o = op[3].out_;
-	op[3].CalcN(noise);
-	return *out[2] + o;
-}
-
-//  合成
-ISample Channel4::CalcLN(uint noise)
-{
-	SetPMV();
-	buf[1] = buf[2] = buf[3] = 0;
-
-	buf[0] = op[0].out_; op[0].CalcFBL(fb); 
-	*out[0] += op[1].CalcL(*in[0]);
-	*out[1] += op[2].CalcL(*in[1]);
-	int o = op[3].out_;
-	op[3].CalcN(noise);
-	return *out[2] + o;
-}
+ISample Channel4::Calc()				{ return CalcAll<false, false>(0); }
+ISample Channel4::CalcL()				{ return CalcAll<true, false>(0); }
+ISample Channel4::CalcN(uint noise)		{ return CalcAll<false, true>(noise); }
+ISample Channel4::CalcLN(uint noise)	{ return CalcAll<true, true>(noise); }
 
 }	// namespace FM

@@ -4,13 +4,14 @@ fmgen を直すときに使う、開発者向けの道具。音は出さない�
 
 | 道具 | 見ること |
 |---|---|
-| `opm_cmp` | OPM・OPP・OPZ を ymfm と標本ごとに比べ、違う項目を挙げる |
+| `opm_cmp` | OPM・OPP・OPZ を ymfm と Nuked-OPM に標本ごとに比べ、違う項目を挙げる |
 | `out_hash` | 全チップの出力をハッシュにし、変えたつもりのない所が変わっていないかを見る |
 
 ## ビルド
 
 Windows だけ (fmgen の `headers.h` が `windows.h` を include するため)。`opm_cmp` は、
 比べる相手の [ymfm-fix](https://github.com/madscient/ymfm-fix) をこのリポジトリの隣に clone してあるときに作る。
+[NukedEngine](https://github.com/madscient/NukedEngine) も隣にあれば、その中の Nuked-OPM とも比べる。
 
 ```sh
 cmake -S test -B test/build -A x64
@@ -22,24 +23,27 @@ Release でビルドする。Debug では、fmgen と ymfm の `assert` がダ�
 | 変数 | 既定 | |
 |---|---|---|
 | `FMGEN_SRC_DIR` | このリポジトリの `src/` | 試験する fmgen。別の版の `src/` を渡すと、版どうしを比べられる |
-| `YMFM_SRC_DIR` | `../ymfm-fix/src` | 比べる相手 |
+| `YMFM_SRC_DIR` | `../ymfm-fix/src` | 比べる相手の ymfm |
+| `NUKED_OPM_DIR` | `../NukedEngine/cores/opm` | 比べる相手の Nuked-OPM (`opm.c` と `opm.h`) |
 
-ymfm のコードはこのリポジトリに入れない。
+ymfm と Nuked-OPM のコードはこのリポジトリに入れない。
 
 ## opm_cmp
 
 ```sh
-test/build/Release/opm_cmp OPM          # 項目ごとに ok か NG。約 10 秒
+test/build/Release/opm_cmp OPM          # 項目ごとに ok か NG。約 25 秒
 test/build/Release/opm_cmp OPM -v       # 値も全部出す
-test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise wave level csm test
+test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise level csm test nuked
 ```
 
 - チップ本来のレート (1 標本 = 64 クロック) で動かし、レート変換の影響を外して比べる
 - `M1` などの番号は `doc/plan.md` の項目
 - 正解は ymfm で、実チップではない。ymfm-fix は実チップの測定で直してあるが、測っていない項目もある
+- `nuked` の組だけは、Nuked-OPM が正解。ymfm はオペレータの間の遅れと左右の区切りを持たないので、変調した音や
+  重ねた音の波形の相手にならない。LFO の値の置き方も違うので、ymfm との比べでは、その分を許している
 - 終了コードは、違いが無ければ 0、あれば 1、使い方の誤りと、fmgen にまだ無いチップは 2
 
-道具そのものを変えたら、ymfm 自身を入れて違いが 0 になることを確かめる：
+道具そのものを変えたら、ymfm 自身を入れて違いが 0 になることを確かめる (`nuked` の組は走らない)：
 
 ```sh
 test/build/Release/opm_cmp OPM --dut ymfm:OPM

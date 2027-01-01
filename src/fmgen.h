@@ -53,11 +53,10 @@ namespace FM
 
 		static void	MakeTimeTable(uint ratio);
 		
-		ISample	Calc(ISample in);
-		ISample	CalcL(ISample in);
-		ISample CalcFB(uint fb);
-		ISample CalcFBL(uint fb);
-		ISample CalcN(uint noise);
+		// [FmGenEngine] Calc / CalcL / CalcFB / CalcFBL を 1 つにまとめた。mod は位相に足す値
+		template<bool lfo> ISample Calc(int mod);
+		template<bool lfo> ISample CalcFB(uint fb);
+		template<bool lfo> ISample CalcN(uint noise);
 		void	Prepare();
 		// [FmGenEngine] 追加。鍵はレジスタと CSM の 2 つ。どちらかが入っていれば鳴る
 		enum { keyreg = 1, keycsm = 2 };
@@ -65,7 +64,6 @@ namespace FM
 		// hold: 鍵が入ったサンプルで EG を進めない
 		void	SetCSMKey(bool on, bool hold);
 		void	Reset();
-		void	ResetFB();
 		int		IsOn();
 
 		void	SetDT(uint dt);
@@ -91,13 +89,11 @@ namespace FM
 
 		int		Out() { return out_; }
 
-		int		dbgGetIn2() { return in2_; } 
 		void	dbgStopPG() { pg_diff_ = 0; pg_diff_lfo_ = 0; }
 		
 	private:
 		Chip*	chip_ = 0;
 		ISample	out_ = 0, out2_ = 0;
-		ISample in2_ = 0;
 
 	//	Phase Generator ------------------------------------------------------
 		uint32	PGCalc();
@@ -112,11 +108,9 @@ namespace FM
 		int32	pg_diff_lfo_ = 0;	// Phase 差分値 >> x
 
 		// [FmGenEngine] 追加。OPM 系 (typeM) の音程 (opmpitch.h を参照)
-		uint32	PGDiffM(int pm);
+		void	SetPM(int pm);
 		int		pitch_ = 0;		// KC・KF
-		int		dt1_ = 0;		// DT1 の量
-		int		pm_ = 0;		// pg_diff_pm_ を計算したときの LFO の揺れ
-		uint32	pg_diff_pm_ = 0;	// 揺れを足した Phase 差分値
+		int		pm_ = 0;		// pg_diff_ に入っている LFO の揺れ
 
 	//	Envelop Generator ---------------------------------------------------
 		enum	EGPhase { next, attack, decay, sustain, release, off };
@@ -128,6 +122,7 @@ namespace FM
 		void	ShiftPhase(EGPhase nextphase);
 		void	SSGShiftPhase(int mode);
 		void	SetEGRate(uint);
+		void	UpdateEGRate();
 		void	EGUpdate();
 		int		FBCalc(int fb);
 		ISample LogToLin(uint a);
@@ -219,15 +214,21 @@ namespace FM
 		void Refresh();
 		void SetPMV();	// [FmGenEngine] 追加
 
+		// [FmGenEngine] 追加。最後に計算した出力の、オペレータごとの分。変調に使うものは 0。
+		// OPM は、左右で組み合わせるサンプルが違う
+		ISample OutM1() { return outm1_; }
+		ISample OutM2() { return outm2_; }
+		ISample OutC1() { return outc1_; }
+		ISample OutC2() { return outc2_; }
+
 		void dbgStopPG() { for (int i=0; i<4; i++) op[i].dbgStopPG(); }
 		
 	private:
 		static const uint8 fbtable[8];
 		uint	fb = 31;			// 31 は fbtable[0] (フィードバックなし)
-		int		buf[4] = {};
-		int*	in[3] = {};			// 各 OP の入力ポインタ
-		int*	out[3] = {};			// 各 OP の出力ポインタ
 		int*	pms = 0;
+		ISample	outm1_ = 0, outm2_ = 0, outc1_ = 0, outc2_ = 0;
+		template<bool lfo, bool noisy> ISample CalcAll(uint noise);
 		int		algo_ = 0;
 		Chip*	chip_ = 0;
 

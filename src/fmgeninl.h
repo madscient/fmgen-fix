@@ -41,12 +41,6 @@ namespace FM
 // ---------------------------------------------------------------------------
 //	Operator
 //
-//	フィードバックバッファをクリア
-inline void Operator::ResetFB()
-{
-	out_ = out2_ = 0;
-}
-
 //	キーオン
 inline void Operator::KeyOn()
 {
@@ -57,7 +51,6 @@ inline void Operator::KeyOn()
 		ssg_phase_ = -1;
 		ShiftPhase(attack);
 		EGUpdate();
-		in2_ = out_ = out2_ = 0;
 		pg_count_ = 0;
 	}
 }

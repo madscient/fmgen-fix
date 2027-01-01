@@ -100,7 +100,7 @@ namespace FM
 	private:
 		enum
 		{
-			OPM_LFOENTS = 512,
+			OPM_LFOENTS = 256,
 		};
 		
 		void	SetStatus(uint bit);
@@ -109,8 +109,6 @@ namespace FM
 		bool	IsCSM() { return (regtc & 0x80) != 0; }
 		void	MixBlock(Sample* buffer, int nsamples);	// [FmGenEngine] 追加
 		void	RebuildTimeTable();
-		void	MixSub(int activech, ISample**);
-		void	MixSubL(int activech, ISample**);
 		void	LFO();
 		void	SetLFOFreq(uint freq);	// [FmGenEngine] 追加
 		void	ClockNoise(uint ticks);	// [FmGenEngine] Noise を置き換え
@@ -146,13 +144,16 @@ namespace FM
 		uint8	kc[8] = {};
 		uint8	kf[8] = {};
 		uint8	pan[8] = {};
+		// [FmGenEngine] 追加。次のサンプルの左右の和に回る分 (MixBlock を参照)
+		ISample	left_ = 0;
+		ISample	right_ = 0;
 
 		Channel4 ch[8];
 		Chip	chip;
 
 		static void	BuildLFOTable();
-		static int amtable[4][OPM_LFOENTS];
-		static int pmtable[4][OPM_LFOENTS];
+		static int amtable[3][OPM_LFOENTS];
+		static int pmtable[3][OPM_LFOENTS];
 
 	public:
 		int		dbgGetOpOut(int c, int s) { return ch[c].op[s].dbgopout_; }

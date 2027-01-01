@@ -14,8 +14,8 @@
 namespace FM
 {
 
-int OPM::amtable[4][OPM_LFOENTS] = { -1, };
-int OPM::pmtable[4][OPM_LFOENTS];
+int OPM::amtable[3][OPM_LFOENTS] = { -1, };
+int OPM::pmtable[3][OPM_LFOENTS];
 
 // ---------------------------------------------------------------------------
 //	構築
@@ -82,6 +82,7 @@ void OPM::Reset()
 	status = 0;
 	noise = 1;
 	noisecount = 0;
+	left_ = right_ = 0;
 	
 	for (i=0; i<8; i++)
 		ch[i].Reset();
@@ -294,39 +295,20 @@ void OPM::BuildLFOTable()
 	if (amtable[0][0] != -1)
 		return;
 
-	for (int type=0; type<4; type++)
+	// [FmGenEngine] 表の値をチップに合わせた。PM は符号と大きさで、矩形波の大きさは 128。
+	// 三角波の大きさは、上りが偶数、下りが奇数になる
+	for (int c=0; c<OPM_LFOENTS; c++)
 	{
-		for (int c=0; c<OPM_LFOENTS; c++)
-		{
-			int a, p;
-			
-			switch (type)
-			{
-			case 0:
-				p = (((c + 0x100) & 0x1ff) / 2) - 0x80;
-				a = 0xff - c / 2;
-				break;
+		int sign = c < 0x80 ? 1 : -1;
 
-			case 1:
-				a = c < 0x100 ? 0xff : 0;
-				p = c < 0x100 ? 0x7f : -0x80;
-				break;
+		amtable[0][c] = 0xff - c;
+		pmtable[0][c] = c < 0x80 ? c : c - 0xff;
 
-			case 2:
-				// [FmGenEngine] 端の値をチップに合わせた
-				a = c < 0x100 ? 0xfe - (c & ~1) : (c & ~1) - 0x100;
-				p = int8(c & 0x80 ? a : ~a);
-				break;
+		amtable[1][c] = c < 0x80 ? 0xff : 0;
+		pmtable[1][c] = sign * 0x80;
 
-			default:	// [FmGenEngine] ノイズは LFO で作る
-				a = p = 0;
-				break;
-			}
-
-			amtable[type][c] = a;
-			pmtable[type][c] = p;	// [FmGenEngine] 符号付きの値のまま持つ
-//			printf("%d ", p);
-		}
+		amtable[2][c] = c < 0x80 ? 0xff - c * 2 : (c - 0x80) * 2;
+		pmtable[2][c] = sign * (c & 0x40 ? 0x7f - (c & 0x3f) * 2 : (c & 0x3f) * 2);
 	}
 }
 
@@ -343,19 +325,15 @@ inline void OPM::LFO()
 	uint pos = uint(lfo_count_ >> (22 + FM_RATIOBITS)) & 0xff;	// 256 で 1 周
 	if (pos != lfo_count_prev_)
 		lfo_noise_ = lfo_noise_next_;
-	lfo_noise_next_ = (noise >> 17) & 0xff;
+	lfo_noise_next_ = ~(noise >> 17) & 0xff;
 	lfo_count_prev_ = pos;
 
-	if (lfowaveform != 3)
-	{
-		chip.SetPML((pmtable[lfowaveform][pos * 2] * int(pmd)) >> 7);
-		chip.SetAML(amtable[lfowaveform][pos * 2] * amd / 128);
-	}
-	else
-	{
-		chip.SetPML((int8(lfo_noise_) * int(pmd)) >> 7);
-		chip.SetAML(lfo_noise_ * amd / 128);
-	}
+	// ノイズの波形は、のこぎり波の位置を乱数で選んだもの。深さは大きさに掛け、端数は 0 の側に落ちる
+	uint wave = lfowaveform == 3 ? 0 : lfowaveform;
+	if (lfowaveform == 3)
+		pos = lfo_noise_;
+	chip.SetPML(pmtable[wave][pos] * int(pmd) / 128);
+	chip.SetAML(amtable[wave][pos] * amd / 128);
 }
 
 //	[FmGenEngine] 17 ビットの乱数器を、チップの 1 サンプルに 2 回ずつ、いつも進める。
@@ -376,44 +354,19 @@ inline void OPM::ClockNoise(uint ticks)
 }
 
 // ---------------------------------------------------------------------------
-//	合成の一部
+//	[FmGenEngine] 追加。DAC (YM3012) に送る、指数 3 ビット・仮数 10 ビットの形にする。
+//	大きい音ほど、下の桁が落ちる。その前の足し算は 18 ビットで、越えると符号が反転する
 //
-inline void OPM::MixSub(int activech, ISample** idest)
+static inline int ToDAC(int s)
 {
-	if (activech & 0x4000) (*idest[0]  = ch[0].Calc());
-	if (activech & 0x1000) (*idest[1] += ch[1].Calc());
-	if (activech & 0x0400) (*idest[2] += ch[2].Calc());
-	if (activech & 0x0100) (*idest[3] += ch[3].Calc());
-	if (activech & 0x0040) (*idest[4] += ch[4].Calc());
-	if (activech & 0x0010) (*idest[5] += ch[5].Calc());
-	if (activech & 0x0004) (*idest[6] += ch[6].Calc());
-	if (activech & 0x0001)
-	{
-		if (noisedelta & 0x80)
-			*idest[7] += ch[7].CalcN(noisestate ^ 1);
-		else
-			*idest[7] += ch[7].Calc();
-	}
+	s = int(uint(s) << 14) >> 14;
+	s = Limit(s, 0x7fff, -0x8000);
+	int a = s < 0 ? ~s : s;
+	int shift = 0;
+	while ((a >> shift) > 0x1ff)
+		shift++;
+	return s & -(1 << shift);
 }
-
-inline void OPM::MixSubL(int activech, ISample** idest)
-{
-	if (activech & 0x4000) (*idest[0]  = ch[0].CalcL());
-	if (activech & 0x1000) (*idest[1] += ch[1].CalcL());
-	if (activech & 0x0400) (*idest[2] += ch[2].CalcL());
-	if (activech & 0x0100) (*idest[3] += ch[3].CalcL());
-	if (activech & 0x0040) (*idest[4] += ch[4].CalcL());
-	if (activech & 0x0010) (*idest[5] += ch[5].CalcL());
-	if (activech & 0x0004) (*idest[6] += ch[6].CalcL());
-	if (activech & 0x0001)
-	{
-		if (noisedelta & 0x80)
-			*idest[7] += ch[7].CalcLN(noisestate ^ 1);
-		else
-			*idest[7] += ch[7].CalcL();
-	}
-}
-
 
 // ---------------------------------------------------------------------------
 //	合成 (stereo)
@@ -437,53 +390,59 @@ void OPM::Mix(Sample* buffer, int nsamples)
 	}
 }
 
+//	[FmGenEngine] チップは 32 個のオペレータを M1・M2・C1・C2 の順に、それぞれチャンネル 1 から
+//	足していき、左右を半サンプルずらして DAC に送る。和を区切る位置は、右が最後の 1 つ
+//	(チャンネル 8 の C2) の手前、左が 16 番目 (チャンネル 8 の M2) の手前になる。区切りより
+//	後ろの分は、次のサンプルに入る
 void OPM::MixBlock(Sample* buffer, int nsamples)
 {
-#define IStoSample(s)	((Limit(s, 0xffff, -0x10000) * fmvolume) >> 14)
-//#define IStoSample(s)	((s * fmvolume) >> 14)
-	
-	// odd bits - active, even bits - lfo
-	uint activech=0;
+	// bit 0 - active, bit 1 - lfo
+	int active[8];
+	int any = 0;
 	for (int i=0; i<8; i++)
-		activech = (activech << 2) | ch[i].Prepare();
+		any |= active[i] = ch[i].Prepare();
 
-	if (activech & 0x5555)
+	if (!(any & 1))
 	{
-		// Mix
-		ISample ibuf[8];
-		ISample* idest[8];
-		idest[0] = &ibuf[pan[0]];
-		idest[1] = &ibuf[pan[1]];
-		idest[2] = &ibuf[pan[2]];
-		idest[3] = &ibuf[pan[3]];
-		idest[4] = &ibuf[pan[4]];
-		idest[5] = &ibuf[pan[5]];
-		idest[6] = &ibuf[pan[6]];
-		idest[7] = &ibuf[pan[7]];
-		
-		Sample* limit = buffer + nsamples * 2;
-		for (Sample* dest = buffer; dest < limit; dest+=2)
-		{
-			ibuf[1] = ibuf[2] = ibuf[3] = 0;
-			chip.Clock();
-			ClockNoise(chip.GetTicks());
-			LFO();
-			if (activech & 0xaaaa)
-				MixSubL(activech, idest);
-			else
-				MixSub(activech, idest);
-
-			StoreSample(dest[0], IStoSample(ibuf[1] + ibuf[3]));
-			StoreSample(dest[1], IStoSample(ibuf[2] + ibuf[3]));
-		}
-	}
-	else
-	{
-		// [FmGenEngine] 追加。鳴っていない間も、EG の時計と LFO とノイズは進む
+		// 鳴っていない間も、EG の時計と LFO とノイズは進む
 		ClockNoise(chip.Skip(nsamples));
 		lfo_count_ += (unsigned long long)lfo_count_diff_ * nsamples;
+		left_ = right_ = 0;
+		return;
 	}
-#undef IStoSample
+
+	Sample* limit = buffer + nsamples * 2;
+	for (Sample* dest = buffer; dest < limit; dest+=2)
+	{
+		chip.Clock();
+		ClockNoise(chip.GetTicks());
+		LFO();
+
+		ISample l = left_, r = right_;
+		left_ = right_ = 0;
+		for (int i=0; i<8; i++)
+		{
+			if (!(active[i] & 1))
+				continue;
+			if (i == 7 && (noisedelta & 0x80))
+				any & 2 ? ch[i].CalcLN(noisestate ^ 1) : ch[i].CalcN(noisestate ^ 1);
+			else
+				any & 2 ? ch[i].CalcL() : ch[i].Calc();
+			if (pan[i] & 1)
+			{
+				l += ch[i].OutM1();
+				(i == 7 ? left_ : l) += ch[i].OutM2();
+				left_ += ch[i].OutC1() + ch[i].OutC2();
+			}
+			if (pan[i] & 2)
+			{
+				r += ch[i].OutM1() + ch[i].OutM2() + ch[i].OutC1();
+				(i == 7 ? right_ : r) += ch[i].OutC2();
+			}
+		}
+		StoreSample(dest[0], (ToDAC(l) * fmvolume) >> 14);
+		StoreSample(dest[1], (ToDAC(r) * fmvolume) >> 14);
+	}
 }
 
 }	// namespace FM

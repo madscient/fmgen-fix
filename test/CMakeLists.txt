@@ -1,13 +1,14 @@
 # fmgen-fix の試験の道具。使い方は README.md
 
 cmake_minimum_required(VERSION 3.20)
-project(FmgenFixTest LANGUAGES CXX)
+project(FmgenFixTest LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(FMGEN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src" CACHE PATH "試験する fmgen の src")
-set(YMFM_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../ymfm-fix/src" CACHE PATH "比べる相手の ymfm-fix の src")
+set(NUKED_OPM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../NukedEngine/cores/opm" CACHE PATH "比べる相手の Nuked-OPM (opm.c と opm.h)")
+set(YMFM_SRC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/../../ymfm-fix/src" CACHE PATH "比べる相手の ymfm-fix の src")
 
 if (NOT WIN32)
     message(FATAL_ERROR "fmgen の headers.h が windows.h を include するので、Windows でだけビルドできる")
@@ -43,6 +44,15 @@ if (EXISTS "${YMFM_SRC_DIR}/ymfm_opm.cpp")
     target_include_directories(opm_cmp PRIVATE ${FMGEN_SRC_DIR})
     target_compile_options(opm_cmp PRIVATE ${FMGEN_OPTIONS})
     target_link_libraries(opm_cmp PRIVATE ymfm_ref)
+
+    if (EXISTS "${NUKED_OPM_DIR}/opm.c")
+        # fmgen の opm.h と名前が重なるので、フォルダごとインクルードパスに入れない
+        add_library(nuked_ref STATIC ${NUKED_OPM_DIR}/opm.c)
+        target_compile_definitions(opm_cmp PRIVATE NUKED_OPM_H="${NUKED_OPM_DIR}/opm.h")
+        target_link_libraries(opm_cmp PRIVATE nuked_ref)
+    else()
+        message(WARNING "Nuked-OPM が無いので、opm_cmp の nuked の組を省く: ${NUKED_OPM_DIR}")
+    endif()
 
     # 内部の値を読むため。アクセス指定は MSVC の名前修飾に入るので、全部を同じ指定で組む
     foreach (t ymfm_ref opm_cmp)

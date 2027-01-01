@@ -34,12 +34,13 @@ namespace FM
 			return table[dt2 & 3];
 		}
 
-		//	LFO の揺れ。lfo は深さ (PMD) を掛けた後の値 (-128〜127)
+		//	LFO の揺れ。lfo は深さ (PMD) を掛けた後の値 (-127〜127)。
+		//	チップは符号と大きさで持つので、下向きの端数も 0 の側に落ちる
 		static int PM(int lfo, uint pms)
 		{
 			if (pms == 0)
 				return 0;
-			return pms < 6 ? lfo >> (6 - pms) : lfo * (1 << (pms - 5));
+			return pms < 6 ? lfo / (1 << (6 - pms)) : lfo * (1 << (pms - 5));
 		}
 
 		//	KSR と DT1 を決めるキーコード (0-31)。DT2 を足した後の値から取る
