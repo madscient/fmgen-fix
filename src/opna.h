@@ -91,6 +91,9 @@ namespace FM
 		
 		void	SetVolumeFM(int db);
 		void	SetVolumePSG(int db);
+		// [FmGenEngine] 追加。SSG を FM とは別のレートで合成する。0 なら FM と同じ。
+		// 使うときは MixSplit を FM と SSG で分けて呼ぶ
+		void	SetSSGRate(uint r);
 		void	SetLPFCutoff(uint freq) {}	// obsolete
 
 	protected:
@@ -103,6 +106,7 @@ namespace FM
 		uint	clock = 0;				// OPN クロック
 		uint	rate = 0;				// FM 音源合成レート
 		uint	psgrate = 0;			// FMGen  出力レート
+		uint	ssgrate = 0;			// [FmGenEngine] 追加。SSG の合成レート。0 なら psgrate と同じ
 		uint	status = 0;
 		Channel4* csmch = 0;
 		
@@ -259,6 +263,7 @@ namespace FM
 		void 	Mix(Sample* buffer, int nsamples);
 		// [FmGenEngine] 追加。FM を fm に、SSG を ssg に加算する。
 		// Mix は fm と ssg に同じバッファを渡してこれを呼ぶ。
+		// fm か ssg に 0 を渡すと、その側を進めない。
 		void 	MixSplit(Sample* fm, Sample* ssg, int nsamples);
 		void 	SetReg(uint addr, uint data);
 		uint	GetReg(uint addr);
@@ -298,6 +303,7 @@ namespace FM
 		void 	Mix(Sample* buffer, int nsamples);
 		// [FmGenEngine] 追加。FM・ADPCM・リズムを fm に、SSG を ssg に加算する。
 		// Mix は fm と ssg に同じバッファを渡してこれを呼ぶ。
+		// fm か ssg に 0 を渡すと、その側を進めない。
 		void 	MixSplit(Sample* fm, Sample* ssg, int nsamples);
 
 		void	Reset();
@@ -352,6 +358,7 @@ namespace FM
 		void 	Mix(Sample* buffer, int nsamples);
 		// [FmGenEngine] 追加。FM・ADPCM-A/B を fm に、SSG を ssg に加算する。
 		// Mix は fm と ssg に同じバッファを渡してこれを呼ぶ。
+		// fm か ssg に 0 を渡すと、その側を進めない。
 		void 	MixSplit(Sample* fm, Sample* ssg, int nsamples);
 
 		void	Reset();
@@ -460,6 +467,12 @@ inline void FM::OPNBase::RebuildTimeTable()
 	int p = prescale;
 	prescale = -1;
 	SetPrescaler(p);
+}
+
+inline void FM::OPNBase::SetSSGRate(uint r)
+{
+	ssgrate = r;
+	RebuildTimeTable();
 }
 
 inline void FM::OPNBase::SetVolumePSG(int db)

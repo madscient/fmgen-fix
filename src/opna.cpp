@@ -125,7 +125,7 @@ void OPNBase::SetPrescaler(uint p)
 		SetTimerBase(fmclock);
 //		MakeTimeTable(ratio);
 		chip.SetRatio(ratio);
-		psg.SetClock(clock / table[p][1], psgrate);
+		psg.SetClock(clock / table[p][1], ssgrate ? ssgrate : psgrate);	// [FmGenEngine] ssgrate を追加
 
 		for (int i=0; i<8; i++)
 		{
@@ -337,7 +337,10 @@ void OPN::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 {
 #define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 14)
 
-	psg.Mix(ssg, nsamples);
+	if (ssg)
+		psg.Mix(ssg, nsamples);
+	if (!fm)
+		return;
 
 	// Set F-Number
 	ch[0].SetFNum(fnum[0]);
@@ -1440,8 +1443,11 @@ void OPNA::Mix(Sample* buffer, int nsamples)
 //	[FmGenEngine] 追加。元の Mix の本体で、加算先を FM 側と SSG で分けた。
 void OPNA::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 {
+	if (ssg)
+		psg.Mix(ssg, nsamples);
+	if (!fm)
+		return;
 	FMMix(fm, nsamples);
-	psg.Mix(ssg, nsamples);
 	ADPCMBMix(fm, nsamples);
 	RhythmMix(fm, nsamples);
 }
@@ -1853,8 +1859,11 @@ void OPNB::Mix(Sample* buffer, int nsamples)
 //	[FmGenEngine] 追加。元の Mix の本体で、加算先を FM 側と SSG で分けた。
 void OPNB::MixSplit(Sample* fm, Sample* ssg, int nsamples)
 {
+	if (ssg)
+		psg.Mix(ssg, nsamples);
+	if (!fm)
+		return;
 	FMMix(fm, nsamples);
-	psg.Mix(ssg, nsamples);
 	ADPCMBMix(fm, nsamples);
 	ADPCMAMix(fm, nsamples);
 }
