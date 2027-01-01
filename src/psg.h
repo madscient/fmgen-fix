@@ -74,7 +74,7 @@ protected:
 	
 	uint8 reg[16] = {};
 
-	const uint* envelop = 0;
+	const uint8* envelop = 0;
 	uint olevel[3] = {};
 	uint32 scount[3] = {}, speriod[3] = {};
 	uint32 ecount = 0, eperiod = 0;
@@ -85,9 +85,9 @@ protected:
 	int volume = 0;
 	int mask = 0;
 
-	static uint enveloptable[16][64];
+	static uint8 enveloptable[16][64];
 	static uint noisetable[noisetablesize];
-	static int EmitTable[32];
+	int EmitTable[32] = {};		// [FmGenEngine] static を外した。SetVolume がほかのインスタンスに響いていた
 };
 
 #endif // PSG_H

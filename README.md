@@ -44,6 +44,8 @@ fmgen-fix/
   SSG だけは `SetSSGRate` で出力のレートにできる
 - `Mix` が足す値は、OPNA・OPNB・OPN2 では 16 ビットを越えることがある。16 ビットにするときは、呼ぶ側で頭打ちにする
 - `Init` の後に `SetTimerInMix(true)` を呼ぶ。CSM のキーオンがサンプルの単位で合う
+- FM と SSG の音量のつり合いは、使う側で決める。チップでは別の端子から出て、つり合いは基板によって違う。`SetVolumeFM` と
+  `SetVolumePSG` で別々に変えるか、`MixSplit` で別のバッファに受けて混ぜる
 
 ## 変更点
 

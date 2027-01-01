@@ -7,6 +7,7 @@ fmgen を直すときに使う、開発者向けの道具。音は出さない�
 | `opm_cmp` | OPM・OPP・OPZ を ymfm と Nuked-OPM に標本ごとに比べ、違う項目を挙げる |
 | `opz_cmp` | OPZ を YM2414-LLE と 1 サンプルずつ比べる |
 | `opn_cmp` | OPN 系の FM を Nuked-OPN2・Nuked-OPNB と 1 サンプルずつ比べる |
+| `ssg_cmp` | SSG を Nuked-OPNB と比べる |
 | `out_hash` | 全チップの出力をハッシュにし、変えたつもりのない所が変わっていないかを見る |
 
 ## ビルド
@@ -15,7 +16,7 @@ Windows だけ (fmgen の `headers.h` が `windows.h` を include するため)�
 比べる相手の [ymfm-fix](https://github.com/madscient/ymfm-fix) をこのリポジトリの隣に clone してあるときに作る。
 [NukedEngine](https://github.com/madscient/NukedEngine) も隣にあれば、その中の Nuked-OPM とも比べる。
 `opz_cmp` は、[YM2414-LLE](https://github.com/nukeykt/YM2414-LLE) が隣にあるときに作る。
-`opn_cmp` は、NukedEngine と [Nuked-OPNB](https://github.com/madscient/Nuked-OPNB) が両方とも隣にあるときに作る。
+`opn_cmp` と `ssg_cmp` は、NukedEngine と [Nuked-OPNB](https://github.com/madscient/Nuked-OPNB) が両方とも隣にあるときに作る。
 
 ```sh
 cmake -S test -B test/build -A x64
@@ -102,6 +103,17 @@ test/build/Release/opn_cmp OPN2 --only eg -v  # 最初に食い違った所も�
 - `block` と `key` は相手を使わない。まとめて合成した結果が 1 サンプルずつ合成した結果と同じか、サンプルを進めずに続けて書いた
   鍵が効くかを見る
 - SSG・ADPCM・リズムは見ない
+
+## ssg_cmp
+
+```sh
+test/build/Release/ssg_cmp              # 約 7 秒。-v で値も全部出す
+```
+
+- 音程、ノイズの高さと並び、音量の段、エンベロープの形と速さを比べる。サンプルの単位の一致は見ない (fmgen の SSG は出力の
+  レートで刻む)
+- FM とのつり合いを含めて、全体の音量は比べない。使う側が決めるもので、違いとして数えない
+- `S4`・`S5`・`S7` は、まだ直していない違いで NG になる (`doc/plan.md` の「SSG」)
 
 ## out_hash
 

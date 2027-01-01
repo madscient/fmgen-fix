@@ -62,8 +62,15 @@ if (EXISTS "${NUKED_OPN2_DIR}/ym3438.c" AND EXISTS "${NUKED_OPNB_DIR}/opnb.c")
     target_compile_definitions(opn_cmp PRIVATE private=public protected=public _ALLOW_KEYWORD_MACROS NOMINMAX
         NUKED_OPN2_H="${NUKED_OPN2_DIR}/ym3438.h" NUKED_OPNB_H="${NUKED_OPNB_DIR}/opnb.h")
     target_link_libraries(opn_cmp PRIVATE opn_ref)
+
+    add_executable(ssg_cmp ssg_cmp.cpp ${FMGEN_SOURCES})
+    target_include_directories(ssg_cmp PRIVATE ${FMGEN_SRC_DIR})
+    target_compile_options(ssg_cmp PRIVATE ${FMGEN_OPTIONS})
+    target_compile_definitions(ssg_cmp PRIVATE private=public protected=public _ALLOW_KEYWORD_MACROS NOMINMAX
+        NUKED_OPNB_H="${NUKED_OPNB_DIR}/opnb.h")
+    target_link_libraries(ssg_cmp PRIVATE opn_ref)
 else()
-    message(WARNING "Nuked-OPN2 か Nuked-OPNB が無いので opn_cmp を作らない: ${NUKED_OPN2_DIR} ${NUKED_OPNB_DIR}")
+    message(WARNING "Nuked-OPN2 か Nuked-OPNB が無いので opn_cmp と ssg_cmp を作らない: ${NUKED_OPN2_DIR} ${NUKED_OPNB_DIR}")
 endif()
 
 if (EXISTS "${YMFM_SRC_DIR}/ymfm_opm.cpp")

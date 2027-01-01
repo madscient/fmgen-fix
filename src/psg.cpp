@@ -15,6 +15,7 @@ PSG::PSG()
 {
 	SetVolume(0);
 	MakeNoiseTable();
+	MakeEnvelopTable();
 	Reset();
 	mask = 0x3f;
 }
@@ -53,10 +54,11 @@ void PSG::SetClock(int clock, int rate)
 	speriod[1] = tmp ? tperiodbase / tmp : tperiodbase;
 	tmp = ((reg[4] + reg[5] * 256) & 0xfff);
 	speriod[2] = tmp ? tperiodbase / tmp : tperiodbase;
+	// [FmGenEngine] 元は、ノイズだけ SetReg の半分の速さになっていた
 	tmp = reg[6] & 0x1f;
-	nperiod = tmp ? nperiodbase / tmp / 2 : nperiodbase / 2;
+	nperiod = tmp ? nperiodbase / tmp : nperiodbase;
 	tmp = ((reg[11] + reg[12] * 256) & 0xffff);
-	eperiod = tmp ? eperiodbase / tmp : eperiodbase * 2;
+	eperiod = tmp ? eperiodbase / tmp : eperiodbase;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,7 +96,6 @@ void PSG::SetVolume(int volume)
 	}
 	EmitTable[1] = 0;
 	EmitTable[0] = 0;
-	MakeEnvelopTable();
 
 	SetChannelMask(~mask);
 }
@@ -108,6 +109,7 @@ void PSG::SetChannelMask(int c)
 
 // ---------------------------------------------------------------------------
 //	エンベロープ波形テーブル
+//	[FmGenEngine] 音量 (EmitTable) はインスタンスごとに持つので、ここには段 (0-31) を入れる
 //
 void PSG::MakeEnvelopTable()
 {
@@ -120,7 +122,7 @@ void PSG::MakeEnvelopTable()
 	static uint8 table2[4] = {  0,  0, 31, 31 };
 	static uint8 table3[4] = {  0,  1, -1,  0 };
 
-	uint* ptr = enveloptable[0];
+	uint8* ptr = enveloptable[0];
 
 	for (int i=0; i<16*2; i++)
 	{
@@ -128,7 +130,7 @@ void PSG::MakeEnvelopTable()
 		
 		for (int j=0; j<32; j++)
 		{
-			*ptr++ = EmitTable[v];
+			*ptr++ = v;
 			v += table3[table1[i]];
 		}
 	}
@@ -186,7 +188,7 @@ void PSG::SetReg(uint regnum, uint8 data)
 		case 11:	// Envelop period
 		case 12:
 			tmp = ((reg[11] + reg[12] * 256) & 0xffff);
-			eperiod = tmp ? eperiodbase / tmp : eperiodbase * 2;
+			eperiod = tmp ? eperiodbase / tmp : eperiodbase;	// [FmGenEngine] 0 は 1 と同じ。元は 1 の倍の速さ
 			break;
 
 		case 13:	// Envelop shape
@@ -316,7 +318,7 @@ void PSG::Mix(Sample* dest, int nsamples)
 				sample = 0;
 				for (int j=0; j < (1 << oversampling); j++)
 				{
-					env = envelop[ecount >> (envshift+oversampling)];
+					env = EmitTable[envelop[ecount >> (envshift+oversampling)]];
 					ecount += eperiod;
 					if (ecount >= (1 << (envshift+6+oversampling)))
 					{
@@ -357,5 +359,4 @@ void PSG::Mix(Sample* dest, int nsamples)
 //	テーブル
 //
 uint	PSG::noisetable[noisetablesize] = { 0, };
-int		PSG::EmitTable[0x20] = { -1, };
-uint	PSG::enveloptable[16][64] = { 0, };
+uint8	PSG::enveloptable[16][64] = { 0, };
