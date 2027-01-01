@@ -110,10 +110,10 @@ inline void Operator::SetTL(uint tl, bool csm)
 {
 	if (!csm)
 	{
-		tl_ = tl, param_changed_ = true;
+		tl_ = tl * 8, param_changed_ = true;
 		PARAMCHANGE(7);
 	}
-	tl_latch_ = tl;
+	tl_latch_ = tl * 8;
 }
 
 //	Attack Rate (0-63)

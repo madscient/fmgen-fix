@@ -30,6 +30,7 @@
 #include "opm.h"
 #include "opna.h"
 #include "opna_ext.h"
+#include "opp.h"
 #include "psg.h"
 
 static unsigned char gFill = 0;
@@ -136,13 +137,14 @@ struct Section
 int one(Rng& r, std::initializer_list<int> v) { return *(v.begin() + r.below(int(v.size()))); }
 
 // ---------------------------------------------------------------------------
-//  OPM
+//  OPM と OPP。testReg はテストレジスタの番地
 // ---------------------------------------------------------------------------
-void addOpm(std::vector<Section>& out)
+template<class Chip>
+void addOpm(std::vector<Section>& out, const char* chip, int testReg)
 {
     const int clock = 3579545;
     MakeDevice make = [=](int rate) {
-        return std::make_unique<FmDevice<FM::OPM>>([&](FM::OPM& c, std::vector<uint8>&) { c.Init(clock, rate); });
+        return std::make_unique<FmDevice<Chip>>([&](Chip& c, std::vector<uint8>&) { c.Init(clock, rate); });
     };
     std::vector<Write> setup;
     for (int c = 0; c < 8; c++)
@@ -178,36 +180,43 @@ void addOpm(std::vector<Section>& out)
             v.insert(v.end(), more.begin(), more.end());
         return v;
     };
-    out.push_back({ "OPM", "fm", clock / 64, make, setup, fm });
-    out.push_back({ "OPM", "eg-edge", clock / 64, make, setup, with({
+    out.push_back({ chip,  "fm", clock / 64, make, setup, fm });
+    out.push_back({ chip,  "eg-edge", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0x80 + r.below(32), r.below(4) << 6 | one(r, { 1, 2, 28, 29, 30, 31 })); },
         [](Rng& r) { return Write(0xa0 + r.below(32), one(r, { 1, 2, 28, 29, 30, 31 })); },
         [](Rng& r) { return Write(0xe0 + r.below(32), r.below(16) << 4 | 15); } }) });
-    out.push_back({ "OPM", "dt2", clock / 64, make, setup, with({
+    out.push_back({ chip,  "dt2", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0xc0 + r.below(32), r.below(256)); },
         [](Rng& r) { return Write(0x28 + r.below(8), r.below(128)); } }) });
-    out.push_back({ "OPM", "lfo", clock / 64, make, setup, with({
+    out.push_back({ chip,  "lfo", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0x18, 0xb0 + r.below(80)); },
         [](Rng& r) { return Write(0x19, r.below(256)); },
         [](Rng& r) { return Write(0x1b, r.below(3)); },
         [](Rng& r) { return Write(0x38 + r.below(8), r.below(128)); },
         [](Rng& r) { return Write(0xa0 + r.below(32), 0x80 | (3 + r.below(20))); } }) });
-    out.push_back({ "OPM", "lfo-noise", clock / 64, make, setup, with({
+    out.push_back({ chip,  "lfo-noise", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0x18, 0xe0 + r.below(32)); },
         [](Rng& r) { return Write(0x19, r.below(256)); },
         [](Rng&) { return Write(0x1b, 3); },
         [](Rng& r) { return Write(0x38 + r.below(8), r.below(128)); } }) });
-    out.push_back({ "OPM", "noise", clock / 64, make, setup, with({
+    out.push_back({ chip,  "noise", clock / 64, make, setup, with({
         [](Rng& r) { return Write(0x0f, 0x80 | r.below(32)); } }) });
     for (const char* name : { "csm", "csm-count" })
-        out.push_back({ "OPM", name, clock / 64, make, setup, with({
+        out.push_back({ chip,  name, clock / 64, make, setup, with({
             [](Rng& r) { return Write(0x10, 0xc0 + r.below(64)); },
             [](Rng& r) { return Write(0x11, r.below(4)); },
             [](Rng& r) { return Write(0x14, one(r, { 0x81, 0x85, 0x95, 0x01, 0x00 })); } }) });
-    out.push_back({ "OPM", "test", clock / 64, make, setup, with({
-        [](Rng& r) { return Write(0x01, one(r, { 0, 0, 2, 8 })); },
+    out.push_back({ chip,  "test", clock / 64, make, setup, with({
+        [=](Rng& r) { return Write(testReg, one(r, { 0, 0, 2, 8 })); },
         [](Rng& r) { return Write(0x19, r.below(256)); },
         [](Rng& r) { return Write(0x38 + r.below(8), r.below(128)); } }) });
+    if (std::string(chip) != "OPP")
+        return;
+    const Generate speed = [](Rng& r) { return Write(r.below(8), one(r, { 0, 1, 3, 16, 255 })); };
+    const Generate slow = [](Rng& r) { return Write(0x60 + r.below(32), 0x80 | r.below(60)); };
+    out.push_back({ chip, "tl-ramp", clock / 64, make, setup, with({ speed, slow, slow }) });
+    out.push_back({ chip, "fill", clock / 64, make, setup, with({
+        [](Rng& r) { return Write(0x09, one(r, { 0, 0, 0, 0x10 })); }, speed, slow }) });
 }
 
 // ---------------------------------------------------------------------------
@@ -345,7 +354,8 @@ void addOpn(std::vector<Section>& out, const char* chip, int clock, int nativeRa
 std::vector<Section> sections()
 {
     std::vector<Section> v;
-    addOpm(v);
+    addOpm<FM::OPM>(v, "OPM", 0x01);
+    addOpm<FM::OPP>(v, "OPP", 0x09);
     addOpn(v, "OPN", 3993600, 3993600 / 72, 3, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN>>([&](FM::OPN& c, std::vector<uint8>&) { c.Init(3993600, rate); });
     });
@@ -392,7 +402,6 @@ struct Result
 
 Result render(const Section& s, int rate)
 {
-    srand(1);           // fmgen の OPM は LFO のノイズに rand() を使う
     std::unique_ptr<Device> d = s.make(rate);
     if (std::string(s.name) == "csm-count")
         d->useCount();

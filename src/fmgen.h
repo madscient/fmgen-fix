@@ -70,6 +70,7 @@ namespace FM
 		void	SetDT2(uint dt2);
 		void	SetMULTI(uint multi);
 		void	SetTL(uint tl, bool csm);
+		void	SetLevel(uint level);	// [FmGenEngine] 追加。TL を 1/8 段の単位で、すぐに変える
 		void	SetKS(uint ks);
 		void	SetAR(uint ar);
 		void	SetDR(uint dr);
@@ -147,7 +148,7 @@ namespace FM
 		uint*	ams_ = 0;
 		uint	ms_ = 0;
 		
-		uint	tl_ = 0;			// Total Level	 (0-127)
+		uint	tl_ = 0;			// Total Level	 ([FmGenEngine] 1/8 段の単位にした。0-1023)
 		uint	tl_latch_ = 0;		// Total Level Latch (for CSM mode)
 		uint	ar_ = 0;			// Attack Rate   (0-63)
 		uint	dr_ = 0;			// Decay Rate    (0-63)

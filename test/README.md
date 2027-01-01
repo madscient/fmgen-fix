@@ -33,7 +33,7 @@ ymfm と Nuked-OPM のコードはこのリポジトリに入れない。
 ```sh
 test/build/Release/opm_cmp OPM          # 項目ごとに ok か NG。約 25 秒
 test/build/Release/opm_cmp OPM -v       # 値も全部出す
-test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise level csm test nuked
+test/build/Release/opm_cmp OPM --only csm   # 組を選ぶ：pitch eg lfo noise level csm test timer ramp nuked
 ```
 
 - チップ本来のレート (1 標本 = 64 クロック) で動かし、レート変換の影響を外して比べる
@@ -51,12 +51,18 @@ test/build/Release/opm_cmp OPP --dut ymfm:OPP
 test/build/Release/opm_cmp OPZ --dut ymfm:OPZ
 ```
 
+項目を足したら、違うチップを入れて NG になることも見る。違いが 0 のままなら、その項目は何も見ていない：
+
+```sh
+test/build/Release/opm_cmp OPP --dut ymfm:OPM
+```
+
 fmgen にチップを足したら、`makeFmgen` に載せる口を足す。
 
 ## out_hash
 
 ```sh
-test/build/Release/out_hash --check test/out_hash.txt   # 基準と比べる。約 5 秒
+test/build/Release/out_hash --check test/out_hash.txt   # 基準と比べる。約 7 秒
 test/build/Release/out_hash --write test/out_hash.txt   # 基準を書き直す
 ```
 

@@ -30,6 +30,7 @@ namespace FM
 		void	SetTimerBase(uint clock, uint ratio, uint unit);
 		void	SetTimerA(uint addr, uint data);
 		void	SetTimerB(uint data);
+		void	SetTimerBScale(uint n) { timerb_scale_ = n; }	// [FmGenEngine] 追加。B の 1 カウントを n 倍にする
 		void	SetTimerControl(uint data);
 
 		// [FmGenEngine] 追加。CSM のキーオン。タイマー A の始動とあふれで 1 サンプルだけ
@@ -53,6 +54,7 @@ namespace FM
 		int32	timera = 0, timera_count = 0;
 		int32	timerb = 0, timerb_count = 0;
 		int32	timer_step = 0;
+		uint	timerb_scale_ = 1;
 
 		bool	in_mix_ = false;
 		uint	clock_ = 0, ratio_ = 0, unit_ = 1;

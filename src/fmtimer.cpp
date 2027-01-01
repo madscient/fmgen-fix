@@ -49,7 +49,7 @@ void Timer::SetTimerA(uint addr, uint data)
 void Timer::SetTimerB(uint data)
 {
 	regtb = uint8(data);
-	timerb = (256 - data) * timer_step;
+	timerb = (256 - data) * timer_step * timerb_scale_;
 }
 
 // ---------------------------------------------------------------------------

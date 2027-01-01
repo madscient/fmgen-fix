@@ -150,6 +150,20 @@ void OPM::ResetStatus(uint bits)
 }
 
 // ---------------------------------------------------------------------------
+//	[FmGenEngine] テストレジスタ。SetReg から分けた
+//
+void OPM::SetTest(uint data)
+{
+	if (data & 2)		// lfo restart
+	{
+		lfo_count_ = 0;
+		lfo_count_prev_ = ~0;
+	}
+	regtest = data;
+	chip.SetPGHold((data & 8) != 0);	// phase reset
+}
+
+// ---------------------------------------------------------------------------
 //	レジスタアレイにデータを設定
 //
 void OPM::SetReg(uint addr, uint data)
@@ -160,14 +174,8 @@ void OPM::SetReg(uint addr, uint data)
 	int c = addr & 7;
 	switch (addr & 0xff)
 	{
-	case 0x01:					// TEST (lfo restart, phase reset)
-		if (data & 2)
-		{
-			lfo_count_ = 0; 
-			lfo_count_prev_ = ~0;
-		}
-		reg01 = data;
-		chip.SetPGHold((data & 8) != 0);	// [FmGenEngine] 追加
+	case 0x01:					// TEST
+		SetTest(data);
 		break;
 		
 	case 0x08:					// KEYON
@@ -238,6 +246,13 @@ void OPM::SetReg(uint addr, uint data)
 }
 
 
+//	[FmGenEngine] 追加。SetParameter から分けた
+Operator* OPM::GetOperator(uint slot)
+{
+	const static uint8 slottable[4] = { 0, 2, 1, 3 };
+	return &ch[slot & 7].op[slottable[(slot >> 3) & 3]];
+}
+
 // ---------------------------------------------------------------------------
 //	パラメータセット
 //
@@ -248,10 +263,7 @@ void OPM::SetParameter(uint addr, uint data)
 		  0,   4,   8,  12,  16,  20,  24,  28,
 		 32,  36,  40,  44,  48,  52,  56, 124,
 	};
-	const static uint8 slottable[4] = { 0, 2, 1, 3 };
-
-	uint slot = slottable[(addr >> 3) & 3];
-	Operator* op = &ch[addr & 7].op[slot];
+	Operator* op = GetOperator(addr & 0x1f);
 
 	switch ((addr >> 5) & 7)
 	{
@@ -318,7 +330,7 @@ void OPM::BuildLFOTable()
 inline void OPM::LFO()
 {
 	// テストレジスタの bit1 が立っている間は、頭の値のまま止まる
-	if (reg01 & 2)
+	if (regtest & 2)
 		lfo_count_ = 0;
 	else
 		lfo_count_ += lfo_count_diff_;
@@ -404,8 +416,10 @@ void OPM::MixBlock(Sample* buffer, int nsamples)
 
 	if (!(any & 1))
 	{
-		// 鳴っていない間も、EG の時計と LFO とノイズは進む
-		ClockNoise(chip.Skip(nsamples));
+		// 鳴っていない間も、EG の時計と LFO とノイズ、OPP の TL の動きは進む
+		uint ticks = chip.Skip(nsamples);
+		ClockNoise(ticks);
+		ClockLevel(ticks);
 		lfo_count_ += (unsigned long long)lfo_count_diff_ * nsamples;
 		left_ = right_ = 0;
 		return;
@@ -416,6 +430,7 @@ void OPM::MixBlock(Sample* buffer, int nsamples)
 	{
 		chip.Clock();
 		ClockNoise(chip.GetTicks());
+		ClockLevel(chip.GetTicks());
 		LFO();
 
 		ISample l = left_, r = right_;

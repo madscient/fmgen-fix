@@ -17,6 +17,7 @@ endif()
 set(FMGEN_SOURCES
     ${FMGEN_SRC_DIR}/fmgen.cpp
     ${FMGEN_SRC_DIR}/opm.cpp
+    ${FMGEN_SRC_DIR}/opp.cpp
     ${FMGEN_SRC_DIR}/opna.cpp
     ${FMGEN_SRC_DIR}/opna_ext.cpp
     ${FMGEN_SRC_DIR}/psg.cpp

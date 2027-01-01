@@ -3,7 +3,7 @@
 // 使い方: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>] [--only <組>] [-v]
 //   --dut を省くと fmgen。ymfm:<チップ> を渡すと、比べられる側も ymfm にする
 //   (同じチップなら違いは 0、別のチップなら違う項目だけが NG になる。判定の点検に使う)
-//   --only <組> で、その組だけを走らせる。組は pitch、eg、lfo、noise、level、csm、test、nuked
+//   --only <組> で、その組だけを走らせる。組は pitch、eg、lfo、noise、level、csm、test、timer、ramp、nuked
 //   nuked の組は Nuked-OPM と比べる。ymfm はオペレータの間の遅れを持たないので、変調した音の
 //   波形の相手にならない。--dut に ymfm を渡したときは、--only nuked のときだけ走る
 //   -v で、項目ごとの値を全部出す
@@ -36,6 +36,7 @@
 #include "types.h"
 #include "fmgen.h"
 #include "opm.h"
+#include "opp.h"
 
 #ifdef NUKED_OPM_H
 extern "C" {
@@ -65,6 +66,8 @@ public:
     virtual int eg() const = 0;             // 減衰量 (0〜1023、96 dB)
     virtual int egRate() const = 0;         // いまの段階の速さ (0〜63)
     virtual double amDb() const = 0;        // LFO の AM による減衰 (dB)
+    virtual int tl() const = 0;             // いまの TL (1/8 段の単位)
+    virtual int status() = 0;               // タイマーのフラグ (bit0 が A、bit1 が B)
     int out = 0, outRight = 0;
 };
 
@@ -115,16 +118,19 @@ public:
     int eg() const override { return op().debug_eg_attenuation(); }
     int egRate() const override { return op().m_cache.eg_rate[op().debug_eg_state()]; }
     double amDb() const override { return m_chip.m_fm.regs().lfo_am_offset(0) * 96. / 1024; }
+    int tl() const override { return op().m_cache.total_level; }
+    int status() override { return m_chip.read_status() & 3; }
 private:
     auto& op() const { return *m_chip.m_fm.debug_operator(24); }
     YmfmTimers m_intf;
     mutable Chip m_chip;
 };
 
-class FmgenOpm : public Side
+template<class Chip>
+class FmgenSide : public Side
 {
 public:
-    FmgenOpm()
+    FmgenSide()
     {
         m_chip.Init(CLOCK, RATE);
         m_chip.SetTimerInMix(true);
@@ -142,9 +148,11 @@ public:
     int eg() const override { return op().eg_level_; }
     int egRate() const override { return op().eg_rate_; }
     double amDb() const override { return op().ams_[m_chip.chip.GetAML()] / 8. * 96 / 1024; }
+    int tl() const override { return op().tl_; }
+    int status() override { return m_chip.ReadStatus(); }
 private:
     FM::Operator& op() const { return m_chip.ch[0].op[3]; }
-    mutable FM::OPM m_chip;
+    mutable Chip m_chip;
 };
 
 std::unique_ptr<Side> makeYmfm(ChipType t)
@@ -162,8 +170,8 @@ std::unique_ptr<Side> makeFmgen(ChipType t)
 {
     switch (t)
     {
-    case ChipType::OPM: return std::make_unique<FmgenOpm>();
-    case ChipType::OPP: return nullptr;
+    case ChipType::OPM: return std::make_unique<FmgenSide<FM::OPM>>();
+    case ChipType::OPP: return std::make_unique<FmgenSide<FM::OPP>>();
     case ChipType::OPZ: return nullptr;
     }
     return nullptr;
@@ -815,6 +823,168 @@ void testRegister()
 }
 
 // ---------------------------------------------------------------------------
+//  タイマー B。1 回目と 2 回目のあふれの間を測る。始動から 1 回目までは、分周器の位置で変わる
+// ---------------------------------------------------------------------------
+void timer()
+{
+    int worst = 0;
+    for (int value : { 0xff, 0xf0, 0x80 })
+    {
+        Pair p;
+        p.w(0x12, value); p.w(0x14, 0x2a);
+        int first[2] = {}, second[2] = {};
+        for (int i = 1; i < 20000 && !(second[0] && second[1]); i++)
+        {
+            p.step();
+            for (int k = 0; k < 2; k++)
+            {
+                Side& s = k ? *p.r : *p.d;
+                if (second[k] || !(s.status() & 2))
+                    continue;
+                (first[k] ? second[k] : first[k]) = i;
+                s.write(0x14, 0x2a);
+            }
+        }
+        verbose("     12h %02X: %d / %d サンプル\n", value, second[0] - first[0], second[1] - first[1]);
+        worst = std::max(worst, std::abs((second[0] - first[0]) - (second[1] - first[1])));
+    }
+    judge("P4", "タイマー B の周期", worst, 0, "サンプル");
+}
+
+// ---------------------------------------------------------------------------
+//  OPP と OPZ の TL の動き、OPP のテストレジスタの番地と塗り
+// ---------------------------------------------------------------------------
+void ramp()
+{
+    if (gChip == ChipType::OPM)
+        return;
+    int bad = 0, count = 0;
+    for (uint32_t seed = 1; seed <= 20; seed++)
+    {
+        std::mt19937 rng(seed);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        Pair p;
+        p.voice(31, 0, 0, 15, 0, 0x4a);
+        for (int k = 0; k < 400; k++)
+        {
+            switch (below(6))
+            {
+            case 0: { const int v[] = { 0, 0, 1, 2, 5, 15, 40, 255 }; p.w(0x00, v[below(8)]); break; }
+            case 1: p.w(0x01 + below(7), below(256)); break;        // ほかのチャンネルの速さ
+            case 2: p.w(0x08, below(2) ? 0x40 : 0); break;
+            default: p.w(0x78, (below(4) ? 0x80 : 0) | below(128)); break;
+            }
+            for (int i = below(below(4) ? 60 : 600); i >= 0; i--)
+            {
+                p.step();
+                count++;
+                bad += p.d->tl() != p.r->tl();
+            }
+        }
+    }
+    judge("P1", "TL の動き (1/8 段の値を 1 サンプルずつ)", bad, 0, "サンプル", "%d 個のうち", count);
+
+    // 4 つのオペレータと 8 つのチャンネルが、それぞれの速さで動くか。正弦波の大きさで見る
+    bad = count = 0;
+    for (int c = 0; c < 8; c++) for (int s = 0; s < 4; s++)
+    {
+        Pair p;
+        const int o = s * 8 + c;
+        p.w(0x28 + c, 0x4a);
+        for (int i = 0; i < 8; i++) p.w(i, 60 + i * 20);
+        p.w(0x40 + o, 1); p.w(0x60 + o, 20); p.w(0x80 + o, 31); p.w(0xa0 + o, 0); p.w(0xc0 + o, 0);
+        const int bit[2][4] = { { 1, 4, 2, 8 }, { 1, 2, 4, 8 } };       // OPZ の 08h は C1 と M2 が逆
+        p.w(0x08, bit[gChip == ChipType::OPZ][s] << 3 | c);
+        p.run(100);
+        p.w(0x60 + o, 0x80 | (s & 1 ? 40 : 4));
+        for (int i = 0; i < 20; i++)
+        {
+            int hi[2] = {};
+            for (int j = 0; j < 400; j++)
+            {
+                p.step();
+                hi[0] = std::max(hi[0], p.d->out);
+                hi[1] = std::max(hi[1], p.r->out);
+            }
+            count++;
+            bad += std::abs(hi[0] - hi[1]) > hi[1] / 100 + 4;       // 1/8 段は 1.1%
+        }
+    }
+    judge("P1", "TL の動きの、チャンネルとオペレータの割り当て", bad, 0, "区間", "%d のうち", count);
+
+    if (gChip != ChipType::OPP)
+        return;
+    {
+        // 01h は速さのレジスタ。LFO も位相も止まらない
+        Pair p;
+        p.voice(31, 0x80, 0, 15, 0, 0x4a);
+        p.w(0x18, 0xe0); p.w(0x1b, 0); p.w(0x19, 0x7f); p.w(0x38, 0x03);
+        p.on(); p.run(300);
+        p.w(0x01, 0x0a);
+        double worst = 0;
+        for (int i = 0; i < 6000; i++)
+        {
+            const double a = p.d->phase(), b = p.r->phase();
+            p.step();
+            worst = std::max({ worst, std::fabs(p.d->amDb() - p.r->amDb()),
+                               std::fabs(cycles(*p.d, a) - cycles(*p.r, b)) * 1000 });
+        }
+        judge("P2", "01h がテストレジスタでないこと (AM と位相)", worst, 0.01, "");
+    }
+
+    // 塗り。09h の bit4 で塗ったものと、同じ範囲に FFh を 1 つずつ書いたものが、同じ音になるか
+    bad = count = 0;
+    for (uint32_t seed = 1; seed <= 8; seed++)
+    {
+        std::mt19937 rng(seed);
+        auto below = [&](uint32_t n) { return int(rng() % n); };
+        std::unique_ptr<Side> s[3] = { gMakeDut(), gMakeDut(), makeYmfm(gChip) };
+        auto all = [&](int a, int v) { for (auto& x : s) x->write(a, v); };
+        auto run = [&](int n, bool compare) {
+            while (n-- > 0)
+            {
+                for (auto& x : s) x->step();
+                count += compare;
+                bad += compare && (s[0]->out != s[1]->out || s[0]->outRight != s[1]->outRight
+                    || s[0]->tl() != s[2]->tl() || s[0]->eg() != s[2]->eg());
+            }
+        };
+        for (int i = 0x60; i < 0x80; i++) all(i, 0x7f);
+        for (int i = 0xe0; i < 0x100; i++) all(i, 0x0f);
+        run(2000, false);
+        for (int i = 0; i < 8; i++) all(i, below(8));
+        for (int i = 0x20; i < 0x100; i++) all(i, (i & 0xe0) == 0x60 ? below(60) : (i & 0xe0) == 0x80 ? 31 : below(256));
+        all(0x18, 0xc0 + below(64)); all(0x19, 0x80 | below(128)); all(0x19, below(128)); all(0x1b, below(3));
+        all(0x0f, below(256)); all(0x12, 0xf0);
+        for (int c = 0; c < 8; c++) all(0x08, 0x78 | c);
+        run(below(300), false);
+
+        s[0]->write(0x09, 0x10);
+        s[2]->write(0x09, 0x10);
+        for (int i = 0; i < 0x100; i++)
+            if (i < 0x08 || i >= 0x20)
+                s[1]->write(i, 0xff);
+        for (int i = 0; i < 40; i++)
+        {
+            // 塗っている間の書き込みは残らない
+            const int a = below(8 + 0xe0), addr = a < 8 ? a : a + 0x18, v = below(256);
+            s[0]->write(addr, v); s[2]->write(addr, v);
+            run(below(40), true);
+        }
+        s[0]->write(0x09, 0); s[2]->write(0x09, 0);
+        run(3000, true);
+        for (int i = 0; i < 60; i++)
+        {
+            const int a = below(8 + 0xe0), addr = a < 8 ? a : a + 0x18;
+            all(addr, below(256));
+            if (!below(4)) all(0x08, below(16) << 3 | below(8));
+            run(below(100), true);
+        }
+    }
+    judge("P3", "09h の bit4 の塗り (FFh を書いた音、ymfm の TL・減衰量と)", bad, 0, "サンプル", "%d 個のうち", count);
+}
+
+// ---------------------------------------------------------------------------
 //  Nuked-OPM との比べ
 // ---------------------------------------------------------------------------
 #ifdef NUKED_OPM_H
@@ -1151,7 +1321,7 @@ bool parseChip(const std::string& s, ChipType& t)
 int usage()
 {
     fprintf(stderr, "usage: opm_cmp <OPM|OPP|OPZ> [--dut <fmgen|ymfm:OPM|ymfm:OPP|ymfm:OPZ>]\n"
-                    "               [--only <pitch|eg|lfo|noise|level|csm|test|nuked>] [-v]\n");
+                    "               [--only <pitch|eg|lfo|noise|level|csm|test|timer|ramp|nuked>] [-v]\n");
     return 2;
 }
 
@@ -1197,6 +1367,8 @@ int main(int argc, char** argv)
         { "level", { level } },
         { "csm", { csm } },
         { "test", { testRegister } },
+        { "timer", { timer } },
+        { "ramp", { ramp } },
         { "nuked", { nuked } },
     };
     for (const auto& g : groups)

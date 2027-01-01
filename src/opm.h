@@ -78,14 +78,14 @@ namespace FM
 	{
 	public:
 		OPM();
-		~OPM() {}
+		virtual ~OPM() {}
 
 		bool	Init(uint c, uint r, bool=false);
 		bool	SetRate(uint c, uint r, bool);
 		void	SetLPFCutoff(uint freq);
-		void	Reset();
+		virtual void	Reset();	// [FmGenEngine] OPP が継ぐので仮想にした
 		
-		void 	SetReg(uint addr, uint data);
+		virtual void	SetReg(uint addr, uint data);	// [FmGenEngine] 同上
 		uint	GetReg(uint addr);
 		uint	ReadStatus() { return status & 0x03; }
 		
@@ -93,7 +93,14 @@ namespace FM
 		
 		void	SetVolume(int db);
 		void	SetChannelMask(uint mask);
-		
+
+	protected:
+		// [FmGenEngine] 追加。OPP が使う口。slot は 40h〜FFh の番地の下 5 ビット
+		void	SetTest(uint data);
+		Operator*	GetOperator(uint slot);
+		// チップの ticks サンプルごとに呼ばれる。鳴っていない間も、まとめて呼ばれる
+		virtual void	ClockLevel(uint) {}
+
 	private:
 		virtual void Intr(bool) {}
 	
@@ -139,7 +146,7 @@ namespace FM
 		bool	interpolation = false;
 		uint8	lfofreq = 0;
 		uint8	status = 0;
-		uint8	reg01 = 0;
+		uint8	regtest = 0;	// テストレジスタ (OPM は 01h、OPP は 09h)
 
 		uint8	kc[8] = {};
 		uint8	kf[8] = {};

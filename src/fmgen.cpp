@@ -222,7 +222,7 @@ FM::Operator::Operator()
 void FM::Operator::Reset()
 {
 	// EG part
-	tl_ = tl_latch_ = 127;
+	tl_ = tl_latch_ = 127 * 8;
 	ShiftPhase(off);
 	ssg_phase_ = 0;
 	keys_ = 0;			// [FmGenEngine] 追加
@@ -301,6 +301,14 @@ void FM::Operator::SetPM(int pm)
 	key_scale_rate_ = bn_ >> (3-ks_);
 }
 
+//	[FmGenEngine] 追加
+void FM::Operator::SetLevel(uint level)
+{
+	tl_ = tl_latch_ = level;
+	tl_out_ = mute_ ? 0x3ff : tl_;
+	EGUpdate();
+}
+
 //	[FmGenEngine] 追加。今の段階の速さを、今の KSR で決め直す
 void FM::Operator::UpdateEGRate()
 {
@@ -341,7 +349,7 @@ void Operator::Prepare()
 		}
 
 		// EG Part
-		tl_out_ = mute_ ? 0x3ff : tl_ * 8;
+		tl_out_ = mute_ ? 0x3ff : tl_;
 		
 		if (eg_phase_ == decay)
 			eg_level_on_next_phase_ = sl_ * 8;
