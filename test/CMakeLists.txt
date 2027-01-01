@@ -8,7 +8,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(FMGEN_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src" CACHE PATH "試験する fmgen の src")
 set(NUKED_OPM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../NukedEngine/cores/opm" CACHE PATH "比べる相手の Nuked-OPM (opm.c と opm.h)")
-set(YMFM_SRC_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/../../ymfm-fix/src" CACHE PATH "比べる相手の ymfm-fix の src")
+set(OPZ_LLE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../YM2414-LLE" CACHE PATH "比べる相手の YM2414-LLE (opz_lle.c と opz_lle.h)")
+set(YMFM_SRC_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/../../ymfm-fix/src" CACHE PATH "比べる相手の ymfm-fix の src")
 
 if (NOT WIN32)
     message(FATAL_ERROR "fmgen の headers.h が windows.h を include するので、Windows でだけビルドできる")
@@ -18,6 +19,7 @@ set(FMGEN_SOURCES
     ${FMGEN_SRC_DIR}/fmgen.cpp
     ${FMGEN_SRC_DIR}/opm.cpp
     ${FMGEN_SRC_DIR}/opp.cpp
+    ${FMGEN_SRC_DIR}/opz.cpp
     ${FMGEN_SRC_DIR}/opna.cpp
     ${FMGEN_SRC_DIR}/opna_ext.cpp
     ${FMGEN_SRC_DIR}/psg.cpp
@@ -35,6 +37,19 @@ endif()
 add_executable(out_hash out_hash.cpp ${FMGEN_SOURCES})
 target_include_directories(out_hash PRIVATE ${FMGEN_SRC_DIR})
 target_compile_options(out_hash PRIVATE ${FMGEN_OPTIONS})
+
+if (EXISTS "${OPZ_LLE_DIR}/opz_lle.c")
+    add_library(opz_lle STATIC ${OPZ_LLE_DIR}/opz_lle.c)
+    target_include_directories(opz_lle PUBLIC ${OPZ_LLE_DIR})
+
+    add_executable(opz_cmp opz_cmp.cpp ${FMGEN_SOURCES})
+    target_include_directories(opz_cmp PRIVATE ${FMGEN_SRC_DIR})
+    target_compile_options(opz_cmp PRIVATE ${FMGEN_OPTIONS})
+    target_compile_definitions(opz_cmp PRIVATE private=public protected=public _ALLOW_KEYWORD_MACROS NOMINMAX)
+    target_link_libraries(opz_cmp PRIVATE opz_lle)
+else()
+    message(WARNING "YM2414-LLE が無いので opz_cmp を作らない: ${OPZ_LLE_DIR}")
+endif()
 
 if (EXISTS "${YMFM_SRC_DIR}/ymfm_opm.cpp")
     # fmgen の types.h の強制インクルードを ymfm に掛けないため、分けて組む

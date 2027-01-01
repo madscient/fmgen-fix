@@ -90,6 +90,9 @@ namespace FM
 
 		int		Out() { return out_; }
 
+		// [FmGenEngine] 追加。OPZ も使う、DT1 の量。keycode は 0-31
+		static int	DT1(uint dt1, uint keycode) { return dttable[dt1 * 0x20 + keycode] / 2; }
+
 		void	dbgStopPG() { pg_diff_ = 0; pg_diff_lfo_ = 0; }
 		
 	private:

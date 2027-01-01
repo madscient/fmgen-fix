@@ -5,6 +5,7 @@ fmgen を直すときに使う、開発者向けの道具。音は出さない�
 | 道具 | 見ること |
 |---|---|
 | `opm_cmp` | OPM・OPP・OPZ を ymfm と Nuked-OPM に標本ごとに比べ、違う項目を挙げる |
+| `opz_cmp` | OPZ を YM2414-LLE と 1 サンプルずつ比べる |
 | `out_hash` | 全チップの出力をハッシュにし、変えたつもりのない所が変わっていないかを見る |
 
 ## ビルド
@@ -12,6 +13,7 @@ fmgen を直すときに使う、開発者向けの道具。音は出さない�
 Windows だけ (fmgen の `headers.h` が `windows.h` を include するため)。`opm_cmp` は、
 比べる相手の [ymfm-fix](https://github.com/madscient/ymfm-fix) をこのリポジトリの隣に clone してあるときに作る。
 [NukedEngine](https://github.com/madscient/NukedEngine) も隣にあれば、その中の Nuked-OPM とも比べる。
+`opz_cmp` は、[YM2414-LLE](https://github.com/nukeykt/YM2414-LLE) が隣にあるときに作る。
 
 ```sh
 cmake -S test -B test/build -A x64
@@ -25,8 +27,9 @@ Release でビルドする。Debug では、fmgen と ymfm の `assert` がダ�
 | `FMGEN_SRC_DIR` | このリポジトリの `src/` | 試験する fmgen。別の版の `src/` を渡すと、版どうしを比べられる |
 | `YMFM_SRC_DIR` | `../ymfm-fix/src` | 比べる相手の ymfm |
 | `NUKED_OPM_DIR` | `../NukedEngine/cores/opm` | 比べる相手の Nuked-OPM (`opm.c` と `opm.h`) |
+| `OPZ_LLE_DIR` | `../YM2414-LLE` | 比べる相手の YM2414-LLE (`opz_lle.c` と `opz_lle.h`) |
 
-ymfm と Nuked-OPM のコードはこのリポジトリに入れない。
+比べる相手のコードは、どれもこのリポジトリに入れない。
 
 ## opm_cmp
 
@@ -58,6 +61,21 @@ test/build/Release/opm_cmp OPP --dut ymfm:OPM
 ```
 
 fmgen にチップを足したら、`makeFmgen` に載せる口を足す。
+
+OPZ では、`pitch`・`timer`・`ramp`・`test` の組だけを使う。エンベロープは、ymfm が 10 ビット、チップが 12 ビットなので合わない。
+
+## opz_cmp
+
+```sh
+test/build/Release/opz_cmp              # 約 80 秒
+test/build/Release/opz_cmp --only song  # 組を選ぶ：wave alg pitch env slow song。組ごとに並べて走らせると約 25 秒
+```
+
+- YM2414-LLE は、ダイショットから起こした模型。32 個のオペレータの 16 ビットの出力と、左右の DAC の出力を、1 サンプルずつ
+  全部比べる
+- 模型への書き込みは 1 件に 4 サンプルかかり、効く時刻がレジスタによって違う。鳴っている間に鍵のほかを書き換えると、その差が
+  位相と減衰に残って、違いに見える
+- 模型が実チップと違うと分かっている所 (`08h` の bit4・bit5、TL の動きの止まり方) は、ファイルの冒頭に書いた
 
 ## out_hash
 

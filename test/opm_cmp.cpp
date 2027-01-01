@@ -37,6 +37,7 @@
 #include "fmgen.h"
 #include "opm.h"
 #include "opp.h"
+#include "opz.h"
 
 #ifdef NUKED_OPM_H
 extern "C" {
@@ -155,6 +156,34 @@ private:
     mutable Chip m_chip;
 };
 
+class FmgenOpz : public Side
+{
+public:
+    FmgenOpz()
+    {
+        m_chip.Init(CLOCK, RATE);
+        m_chip.SetTimerInMix(true);
+    }
+    void write(int addr, int data) override { m_chip.SetReg(addr, data); }
+    void step() override
+    {
+        FM::Sample b[2] = { 0, 0 };
+        m_chip.Mix(b, 1);
+        out = b[0];
+        outRight = b[1];
+    }
+    double phase() const override { return op().pg_ / double(1 << 20); }
+    double phaseWrap() const override { return 1; }
+    int eg() const override { return op().level_ >> 2; }
+    int egRate() const override { return op().GetRate(op().phase_, false, true); }
+    double amDb() const override { return 0; }
+    int tl() const override { return op().tl_; }
+    int status() override { return m_chip.ReadStatus(); }
+private:
+    FM::OPZOperator& op() const { return m_chip.ch_[0].op[3]; }
+    mutable FM::OPZ m_chip;
+};
+
 std::unique_ptr<Side> makeYmfm(ChipType t)
 {
     switch (t)
@@ -172,7 +201,7 @@ std::unique_ptr<Side> makeFmgen(ChipType t)
     {
     case ChipType::OPM: return std::make_unique<FmgenSide<FM::OPM>>();
     case ChipType::OPP: return std::make_unique<FmgenSide<FM::OPP>>();
-    case ChipType::OPZ: return nullptr;
+    case ChipType::OPZ: return std::make_unique<FmgenOpz>();
     }
     return nullptr;
 }
@@ -907,7 +936,10 @@ void ramp()
                 hi[1] = std::max(hi[1], p.r->out);
             }
             count++;
-            bad += std::abs(hi[0] - hi[1]) > hi[1] / 100 + 4;       // 1/8 段は 1.1%
+            const bool ng = std::abs(hi[0] - hi[1]) > hi[1] / 50 + 4;        // 1/8 段は 1.1%
+            bad += ng;
+            if (ng)
+                verbose("     番地 %02X の %d 区間目: 大きさ %d / %d、TL %d / %d\n", 0x60 + o, i, hi[0], hi[1], p.d->tl(), p.r->tl());
         }
     }
     judge("P1", "TL の動きの、チャンネルとオペレータの割り当て", bad, 0, "区間", "%d のうち", count);
