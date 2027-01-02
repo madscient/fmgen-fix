@@ -238,7 +238,7 @@ inline void StoreSample(Sample& dest, ISample data)
 		dest += data;
 }
 
-//	[FmGenEngine] 追加。DAC (YM3012・YM3014) に送る、指数 3 ビット・仮数 10 ビットの形にする。
+//	[FmGenEngine] 追加。DAC (YM3012・YM3014・YM3016) に送る、指数 3 ビット・仮数 10 ビットの形にする。
 //	大きい音ほど、下の桁が落ちる
 inline int RoundToDAC(int s)
 {

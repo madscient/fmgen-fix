@@ -88,12 +88,17 @@ void PSG::MakeNoiseTable()
 //
 void PSG::SetVolume(int volume)
 {
-	double base = 0x4000 / 3.0 * pow(10.0, volume / 40.0);
-	for (int i=31; i>=2; i--)
+	// [FmGenEngine] 段の大きさ (1/100 dB)。等間隔 (1.5 dB) だったのを、実チップ 3 台 (YM2608 が
+	// 2 台、YM2610B が 1 台) の録音の中央値にした。中くらいの段では、台によって最大 0.9 dB 違う
+	static const short steps[30] =
 	{
-		EmitTable[i] = int(base);
-		base /= 1.189207115;
-	}
+		    0,  -125,  -268,  -436,  -599,  -721,  -861, -1025, -1174, -1292,
+		-1429, -1587, -1749, -1867, -2001, -2162, -2307, -2423, -2555, -2711,
+		-2886, -3009, -3146, -3304, -3458, -3596, -3761, -4003, -4298, -4632,
+	};
+	double base = 0x4000 / 3.0 * pow(10.0, volume / 40.0);
+	for (int i=0; i<30; i++)
+		EmitTable[31-i] = int(base * pow(10.0, steps[i] / 2000.0));
 	EmitTable[1] = 0;
 	EmitTable[0] = 0;
 

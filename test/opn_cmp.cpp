@@ -258,7 +258,7 @@ struct Result
     double db() const { return error > 0 ? 10 * std::log10(error / std::max(signal, 1.)) : -200; }
 };
 
-// YM3014 に送れる値。10 ビットに収まるまで桁を捨てる
+// YM3014・YM3016 に送れる値。10 ビットに収まるまで桁を捨てる
 int dac10(int v)
 {
     v = std::min(std::max(v, -32768), 32767);
@@ -326,8 +326,10 @@ Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false
             l = rt = dac10(l);
             lead = OP_LEAD;
         }
-        else
+        else if (gChip == ChipType::OPN2)
             l = r.left[t] * ref->scale(), rt = r.right[t] * ref->scale();
+        else
+            l = dac10(r.left[t]) * ref->scale(), rt = dac10(r.right[t]) * ref->scale();
         x.out += d.left[t - lead] != l || d.right[t - lead] != rt;
         x.loud += double(l) * l + double(rt) * rt;
     }

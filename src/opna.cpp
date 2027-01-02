@@ -1064,8 +1064,9 @@ void OPNABase::FMMixBlock(Sample* buffer, int nsamples)
 //
 void OPNABase::Mix6(Sample* buffer, int nsamples, int activech)
 {
-	// 1 ビット捨てた分を、音量で戻す
-#define IStoSample(s)	((Limit(s, 0x7fff, -0x8000) * fmvolume) >> 13)
+	// DAC (YM3016) の形にする。1 ビット捨てた分は、音量で戻す。チップは ADPCM とリズムも足してから
+	// 丸めるが、それらは別に音量を掛けて足すので、FM だけで丸める
+#define IStoSample(s)	((RoundToDAC(s) * fmvolume) >> 13)
 
 	Sample* limit = buffer + nsamples * 2;
 	for (Sample* dest = buffer; dest < limit; dest+=2)

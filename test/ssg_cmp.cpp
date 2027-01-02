@@ -2,6 +2,8 @@
 //
 //   ssg_cmp [-v]
 //
+// 段の大きさ (S4・S7) だけは、実チップ 3 台の録音と比べる。
+//
 // 全体の音量は比べない。SSG はチップでも FM と別の端子から出て、つり合いは基板が決める。どちらも、自分のいちばん
 // 大きい段 (固定音量 15) を 1 として比べる。
 // fmgen の SSG は出力のレートで刻むので、相手の 1 周期 (マスタークロック 6 つ) と同じ、十分に高いレートで動かす。
@@ -210,6 +212,25 @@ void noise()
     judge("S3", "ノイズの続く長さの割合", worst, 2, "ポイント", at);
 }
 
+// 実チップの、エンベロープの上から 30 段の大きさ (dB)。台ごとに 3 本の録音の中央値。YM2608 が 2 台と、YM2610B が 1 台。
+// 固定音量 v は、上から (15 - v) * 2 段目と同じ大きさ。下の 2 段は、どの台でも雑音に隠れる
+const double MEASURED[3][30] = {
+    { 0.00, -1.15, -2.50, -4.09, -5.68, -6.86, -8.23, -9.86, -11.31, -12.49, -13.82, -15.41, -17.06, -18.23, -19.63,
+      -21.19, -22.66, -23.86, -25.19, -26.83, -28.58, -29.80, -31.20, -32.99, -34.58, -35.86, -37.61, -40.03, -42.98, -46.32 },
+    { 0.00, -1.26, -2.71, -4.42, -6.08, -7.35, -8.79, -10.48, -11.98, -13.20, -14.61, -16.26, -17.92, -19.12, -20.49,
+      -22.05, -23.45, -24.53, -25.86, -27.36, -29.03, -30.14, -31.53, -33.19, -35.06, -36.63, -38.54, -40.84, -44.07, -49.88 },
+    { 0.00, -1.25, -2.68, -4.36, -5.99, -7.21, -8.61, -10.25, -11.74, -12.92, -14.29, -15.87, -17.49, -18.67, -20.01,
+      -21.62, -23.07, -24.23, -25.55, -27.11, -28.86, -30.09, -31.46, -33.04, -34.57, -35.96, -37.51, -39.28, -41.87, -45.14 },
+};
+
+// 3 台の幅から、どれだけ外れているか
+double outside(int step, double x)
+{
+    double lo = 0, hi = -200;
+    for (const auto& m : MEASURED) lo = std::min(lo, m[step]), hi = std::max(hi, m[step]);
+    return std::max({ 0., x - hi, lo - x });
+}
+
 void level()
 {
     double worst = 0;
@@ -218,12 +239,13 @@ void level()
     {
         const Regs r{ { 0, 100 }, { 1, 0 }, { 7, 0x3e }, { 8, v } };
         const double a = dB(swing(render<Dut>(r, 20000)) / fullSwing<Dut>()), b = dB(swing(render<Ref>(r, 20000)) / fullSwing<Ref>());
+        const double d = outside((15 - v) * 2, a);
         if (gVerbose)
-            printf("     音量 %2d: %.2f / %.2f dB\n", v, a, b);
-        if (std::fabs(a - b) > worst)
-            worst = std::fabs(a - b), at = text("音量 %.0f (%.2f / %.2f dB)", v, a, b);
+            printf("     音量 %2d: %.2f dB、実チップの幅から %.2f (Nuked %.2f)\n", v, a, d, b);
+        if (d > worst)
+            worst = d, at = text("音量 %.0f (%.2f dB)", v, a, 0);
     }
-    judge("S4", "固定音量の段", worst, 0.5, "dB", at);
+    judge("S4", "固定音量の段が、実チップ 3 台の幅から外れる量", worst, 0.02, "dB", at);
 }
 
 // トーンもノイズも切って、音量だけを動かしたときの振れ幅。音量で波形を作る鳴らし方 (PCM) で効く。
@@ -248,8 +270,8 @@ void envelope()
     // 形。段の長さの真ん中を拾って並べる
     const int ep = 40;
     const double len = ep * COUNT;
-    double worst = 0, curve = 0;
-    std::string at, curveAt;
+    double worst = 0;
+    std::string at;
     for (int shape = 0; shape < 16; shape++)
     {
         const Regs r{ { 7, 0x3f }, { 8, 16 }, { 11, ep }, { 12, 0 }, { 13, shape } };
@@ -263,8 +285,6 @@ void envelope()
             const double x = pick(a, fullSwing<Dut>() / 2, 0), y = pick(b, fullSwing<Ref>(), COUNT * 2);
             const bool same = std::fabs(x - y) < 3.5 || (x < -40 && y < -40);
             bad += !same;
-            if (same && y > -40 && std::fabs(x - y) > curve)
-                curve = std::fabs(x - y), curveAt = text("形 %.0f (%.2f / %.2f dB)", shape, x, y);
         }
         if (gVerbose)
             printf("     形 %2d: 食い違う段 %d / 124\n", shape, bad);
@@ -272,7 +292,19 @@ void envelope()
             worst = bad, at = text("形 %.0f", shape, 0, 0);
     }
     judge("S6", "エンベロープの形 (124 段のうち)", worst, 0, "段", at);
-    judge("S7", "エンベロープの段の大きさ", curve, 0.5, "dB", curveAt);
+
+    worst = 0, at = "";
+    const Wave down = render<Dut>(Regs{ { 7, 0x3f }, { 8, 16 }, { 11, ep }, { 12, 0 }, { 13, 0 } }, int(len * 33));
+    for (int i = 0; i < 32; i++)
+    {
+        const double x = dB(std::fabs(down[size_t((i + 0.5) * len)]) / (fullSwing<Dut>() / 2));
+        const double d = i < 30 ? outside(i, x) : std::max(0., x + 60);
+        if (gVerbose)
+            printf("     上から %2d 段目: %.2f dB、実チップの幅から %.2f\n", i, x, d);
+        if (d > worst)
+            worst = d, at = text("上から %.0f 段目 (%.2f dB)", i, x, 0);
+    }
+    judge("S7", "エンベロープの段が、実チップ 3 台の幅から外れる量", worst, 0.02, "dB", at);
 
     // 速さ。のこぎり波の周期
     worst = 0;
