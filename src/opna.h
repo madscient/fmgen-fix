@@ -287,6 +287,7 @@ namespace FM
 		uint	fnum[3] = {};
 		uint	fnum3[3] = {};
 		uint8	fnum2[2] = {};	// [FmGenEngine] OPNABase の fnum2 を参照
+		ISample	rest_ = 0;	// [FmGenEngine] 追加。次のサンプルに回る分
 		
 		Channel4 ch[3];
 	};

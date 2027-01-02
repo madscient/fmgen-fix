@@ -342,8 +342,13 @@ Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false
         int l = 0, rt = 0, lead = ref->lead();
         if (gChip == ChipType::OPN)
         {
+            // 和の区切りは、チャンネル 3 の S3 の手前。そこから後ろのスロットは、次のサンプルに入る (実チップの録音で確かめた)
             for (int i = 0; i < 24; i++)
-                l += i % 6 < 3 && carriers >> (i / 6) & 1 ? r.op[i][t] : 0;
+            {
+                const int s = i / 6, c = i % 6;
+                const bool now = s == 0 || (s == 2 && c < 2);
+                l += c < 3 && carriers >> s & 1 ? r.op[i][now ? t : t - 1] : 0;
+            }
             l = rt = dac10(l);
             lead = OP_LEAD;
         }

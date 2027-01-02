@@ -234,6 +234,7 @@ void OPN::Reset()
 {
 	int i;
 	fnum2[0] = fnum2[1] = 0;	// [FmGenEngine] 追加
+	rest_ = 0;
 	for (i=0x20; i<0x28; i++) SetReg(i, 0);
 	for (i=0x30; i<0xc0; i++) SetReg(i, 0);
 	OPNBase::Reset();
@@ -391,11 +392,20 @@ void OPN::MixBlock(Sample* fm, int nsamples)
 		Sample* limit = fm + nsamples * 2;
 		for (Sample* dest = fm; dest < limit; dest+=2)
 		{
-			ISample s = 0;
+			// [FmGenEngine] チップは 12 個のオペレータを S1・S3・S2・S4 の順に、それぞれチャンネル 1 から足していく。
+			// 和を区切る位置はチャンネル 3 の S3 の手前で、そこから後ろは次のサンプルに入る
+			ISample s = rest_;
+			rest_ = 0;
 			chip.Clock();	// [FmGenEngine] 追加
-			if (actch & 0x01) s  = ch[0].Calc();
-			if (actch & 0x04) s += ch[1].Calc();
-			if (actch & 0x10) s += ch[2].Calc();
+			for (int i=0; i<3; i++)
+			{
+				if (!(actch & (1 << (i * 2))))
+					continue;
+				ch[i].Calc();
+				s += ch[i].OutM1();
+				(i == 2 ? rest_ : s) += ch[i].OutM2();
+				rest_ += ch[i].OutC1() + ch[i].OutC2();
+			}
 			s = IStoSample(s);
 			StoreSample(dest[0], s);
 			StoreSample(dest[1], s);
