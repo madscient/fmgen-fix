@@ -89,15 +89,16 @@ test/build/Release/opz_cmp --only song  # 組を選ぶ：wave alg pitch env slow
 ## opn_cmp
 
 ```sh
-test/build/Release/opn_cmp OPN2             # OPN・OPNA・OPNB (YM2610)・OPNBB (YM2610B)・OPN2
+test/build/Release/opn_cmp OPN2             # OPN・OPNA・OPNB (YM2610)・OPNBB (YM2610B)・OPN2 (YM2612)・OPN2C (YM3438)
 test/build/Release/opn_cmp OPN2 --only song # 組を選ぶ：pitch alg eg ssgeg lfo ch3 csm out dac song block key
 test/build/Release/opn_cmp OPN2 --only eg -v  # 最初に食い違った所も出す
 ```
 
-- オペレータ 24 個の 14 ビットの出力と、左右の出力を、1 サンプルずつ全部比べる。正解は、OPN2 が Nuked-OPN2、ほかが Nuked-OPNB
-- Nuked-OPNB は YM2610 のもの。OPNA と OPN の FM が同じ計算をすることは、確かめていない。OPN の DAC の形の根拠も、
+- オペレータ 24 個の 14 ビットの出力と、左右の出力を、1 サンプルずつ全部比べる。正解は、OPN2 と OPN2C が Nuked-OPN2、ほかが Nuked-OPNB
+- Nuked-OPNB は YM2610 のもの。OPNA の FM が同じ計算をすることは、実チップの録音で確かめた。OPN は確かめていない。OPN の DAC の形の根拠も、
   ymfm を読んだだけ
-- OPN2 の SSG-EG だけは、Nuked-OPNB を正解にする。Nuked-OPN2 1.0.12 は、モード A・B・E・F で、ダイショットから起こした模型と外れる
+- OPN2 の DAC の段差は、Nuked-OPN2 の YM2612 のものを使わず、YM3438 の出力に、実チップで測った大きさを足して正解にする
+- OPN2 と OPN2C の SSG-EG だけは、Nuked-OPNB を正解にする。Nuked-OPN2 1.0.12 は、モード A・B・E・F で、ダイショットから起こした模型と外れる
 - 書いた値が効き始めるサンプルは、チップではレジスタごとに違い、fmgen はどれも次の出力から効く。その差は試験の中で書く時刻を
   ずらして消している。表は `timing()` にある
 - `block` と `key` は相手を使わない。まとめて合成した結果が 1 サンプルずつ合成した結果と同じか、サンプルを進めずに続けて書いた

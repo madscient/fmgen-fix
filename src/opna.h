@@ -438,10 +438,13 @@ namespace FM
 		uint	ReadStatusEx() { return 0xff; }
 		
 		void	SetChannelMask(uint mask);
-		
+
+	protected:
+		int		dacstep = 7;	// DAC が 0 をまたぐ所で余分に跳ぶ大きさ (9 ビットの 1 段が 1)
+
 	private:
 		virtual void Intr(bool) {}
-		
+
 		void	SetStatus(uint bit);
 		void	ResetStatus(uint bit);
 		void	MixBlock(Sample* buffer, int nsamples);

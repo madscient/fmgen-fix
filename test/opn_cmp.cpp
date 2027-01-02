@@ -1,10 +1,10 @@
 // fmgen の OPN 系の FM を、Nuked-OPN2 と Nuked-OPNB に 1 サンプルずつ比べる。
 //
-//   opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN2> [--only <組>] [-v]
+//   opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN2|OPN2C> [--only <組>] [-v]
 //
 // 両方に同じ書き込みをし、オペレータの 14 ビットの出力と、左右の出力を全部比べる。
-// OPN2 の相手は Nuked-OPN2、ほかの 4 つの相手は Nuked-OPNB。YM2608 と YM2203 の FM は、YM2610B と同じ計算をする
-// ものとして比べる (確かめてはいない)。OPN では前の 3 チャンネルだけを見て、出力は DAC の形を別に計算して比べる。
+// OPN2 と OPN2C の相手は Nuked-OPN2、ほかの 4 つの相手は Nuked-OPNB。YM2608 と YM2203 の FM は、YM2610B と同じ計算をする
+// ものとして比べる。YM2612 の DAC の段差は、実チップで測った大きさを、相手の YM3438 の出力に足して比べる。OPN では前の 3 チャンネルだけを見て、出力は DAC の形を別に計算して比べる。
 // 違いが無ければ終了コード 0、あれば 1、使い方の誤りは 2。
 //
 // 内部の値を読むため、private と protected を public に置き換えてビルドする (CMakeLists.txt)。
@@ -43,9 +43,11 @@ constexpr int PRE_SAMPLES = 3000;       // 曲の前に空回しする数
 constexpr int PRE_LEAD = 4;             // そのうち fmgen が少なく回す数。EG の時計が揃う
 constexpr int OP_LEAD = 2;              // オペレータの出力が、相手より早いサンプルの数
 
-enum class ChipType { OPN, OPNA, OPNB, OPNBB, OPN2 };
-const char* const kNames[] = { "OPN", "OPNA", "OPNB", "OPNBB", "OPN2" };
+enum class ChipType { OPN, OPNA, OPNB, OPNBB, OPN2, OPN2C };
+const char* const kNames[] = { "OPN", "OPNA", "OPNB", "OPNBB", "OPN2", "OPN2C" };
 ChipType gChip = ChipType::OPN2;
+bool opn2() { return gChip == ChipType::OPN2 || gChip == ChipType::OPN2C; }
+constexpr int DAC_STEP = 7;             // YM2612 の DAC が 0 をまたぐ所で余分に跳ぶ段の数。実チップの値
 bool gVerbose = false;
 int gItems = 0, gNg = 0;
 
@@ -68,9 +70,8 @@ struct Timing { int cycle, when; };
 Timing timing(int addr)
 {
     const int kind = addr & 0xf0;
-    const bool opn2 = gChip == ChipType::OPN2;
     if (addr & PAN)
-        return opn2 ? Timing{ 28, 0 } : Timing{ 23, 1 };
+        return opn2() ? Timing{ 28, 0 } : Timing{ 23, 1 };
     if (addr & EARLY)
         return { 11, 1 };
     if (addr == 0x2a || addr == 0x2b)
@@ -134,9 +135,17 @@ public:
     {
         // 6 チャンネルが 4 周期ずつ、順に出る。同じサンプルの 6 つが揃うのは、後ろの半分から次の前の半分まで
         Bit16s b[2];
+        const int v = cycle / 4 == 1 && c.dacen ? (c.dacdata & 0x1ff ^ 0x100) - 0x100 : c.ch_lock;
         OPN2_Clock(&c, b);
         if (cycle % 4 == 3)
+        {
             l += b[0], r += b[1];
+            // 段差は、左右のどちらに出すかによらず、チャンネルの値の符号だけで決まる
+            if (gChip == ChipType::OPN2 && v < 0)
+                l -= DAC_STEP, r -= DAC_STEP;
+            if ((b[0] && b[0] != v) || (b[1] && b[1] != v))
+                printf("NG 相手のチャンネルの値を読み違えている (%d、%d / %d)\n", v, b[0], b[1]), exit(2);
+        }
         if (cycle == 11)
             left = l, right = r, l = r = 0;
     }
@@ -175,7 +184,7 @@ private:
 
 std::unique_ptr<Ref> makeRef(bool opnb = false)
 {
-    if (gChip == ChipType::OPN2 && !opnb)
+    if (opn2() && !opnb)
         return std::make_unique<Opn2Ref>();
     return std::make_unique<OpnbRef>();
 }
@@ -212,7 +221,7 @@ public:
         init(m);
         m.SetTimerInMix(true);
         // LFO の数え始めは、EG の時計の合わせ方では揃わない
-        m.lfo.count_ = gChip == ChipType::OPN2 ? 5 : 6;
+        m.lfo.count_ = opn2() ? 5 : 6;
     }
     void write(int addr, int data) override { m.SetReg(addr, data); }
     FM::Operator& op(int i) override { return m.ch[i % 6].op[i / 6]; }
@@ -236,6 +245,8 @@ std::unique_ptr<Dut> makeDut()
         return std::make_unique<FmgenDut<FM::OPNBB>>([](FM::OPNBB& c) { c.Init(CLOCK, 48000); });
     case ChipType::OPN2:
         return std::make_unique<FmgenDut<FM::OPN2>>([](FM::OPN2& c) { c.Init(CLOCK, 48000); });
+    case ChipType::OPN2C:
+        return std::make_unique<FmgenDut<FM::OPN2C>>([](FM::OPN2C& c) { c.Init(CLOCK, 48000); });
     }
     return nullptr;
 }
@@ -326,7 +337,7 @@ Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false
             l = rt = dac10(l);
             lead = OP_LEAD;
         }
-        else if (gChip == ChipType::OPN2)
+        else if (opn2())
             l = r.left[t] * ref->scale(), rt = r.right[t] * ref->scale();
         else
             l = dac10(r.left[t]) * ref->scale(), rt = dac10(r.right[t]) * ref->scale();
@@ -656,7 +667,7 @@ void output()
 
 void dac()
 {
-    if (gChip != ChipType::OPN2)
+    if (!opn2())
         return;
     Tally t;
     for (int k = 0; k < 4; k++)
@@ -706,7 +717,7 @@ void song()
             auto tl = [&] { return below(3) ? below(48) : below(128); };
             auto ksar = [&] { return below(4) << 6 | (below(3) ? 20 + below(12) : below(32)); };
             // Nuked-OPN2 とは、SSG-EG が食い違う (ssgeg を参照)
-            auto ssg = [&] { return gChip == ChipType::OPN2 || below(3) ? 0 : 8 | below(8); };
+            auto ssg = [&] { return opn2() || below(3) ? 0 : 8 | below(8); };
             const bool lfo = gChip != ChipType::OPN;
             int dr[24], eg[24], pitch[6], ms[6], alg[6];
             Writes w;
@@ -884,7 +895,7 @@ const std::pair<const char*, void (*)()> kGroups[] = {
 
 int usage()
 {
-    fprintf(stderr, "usage: opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN2> [--only <組>] [-v]\n組:");
+    fprintf(stderr, "usage: opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN2|OPN2C> [--only <組>] [-v]\n組:");
     for (const auto& g : kGroups)
         fprintf(stderr, " %s", g.first);
     fprintf(stderr, "\n");
@@ -900,7 +911,7 @@ int main(int argc, char** argv)
     if (argc < 2)
         return usage();
     bool known = false;
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
         if (!strcmp(argv[1], kNames[i]))
             gChip = ChipType(i), known = true;
     if (!known)

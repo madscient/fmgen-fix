@@ -3,7 +3,7 @@
 // fmgen 0.08 (Copyright (C) cisc 1998, 2003) を基にした追加実装。
 // fmgen 本体と同じ利用条件に従う (リポジトリ直下の readme.txt を参照)。
 //
-// OPNBB (YM2610B) と OPN2 (YM2612) の実装。
+// OPNBB (YM2610B) と OPN2 (YM2612)・OPN2C (YM3438) の実装。
 // Channel4::SetMS/SetFB/Mute 等の inline 関数は fmgeninl.h で定義されるため、
 // fmgen.h → fmgeninl.h の順で include してから各実装を記述する。
 #include "headers.h"
@@ -236,7 +236,9 @@ void OPN2::Mix(Sample* buffer, int nsamples)
 
 // チップはチャンネルごとに、オペレータを 9 ビットに切って S1・S3・S2・S4 の順に足し、足すたびに
 // 9 ビットに収める。DAC は 9 ビットで、6 チャンネルを順に出すので、チャンネルの和は頭打ちにならない。
-// YM2612 の DAC にある、0 をまたぐ所の段差は再現していない (YM3438 には無い)
+//
+// YM2612 の DAC は、0 をまたぐ所で大きく跳ぶ。チャンネルごとに起き、出さない側にも同じだけ出る。大きさは
+// 実チップの録音から解いた (7.0〜7.3 段、出さない側は 6.6〜7.2 段)。無音に直流が乗らないように、負の側だけを下げる
 void OPN2::MixBlock(Sample* buffer, int nsamples)
 {
     int act = 0;
@@ -269,6 +271,7 @@ void OPN2::MixBlock(Sample* buffer, int nsamples)
                 s = dacout;
             if (pan[i] & 2) l += s;
             if (pan[i] & 1) r += s;
+            if (s < 0) l -= dacstep, r -= dacstep;
         }
         // 9 ビットを、ほかのチップと同じ大きさに戻す
         StoreSample(dest[0], (l * fmvolume) >> 9);

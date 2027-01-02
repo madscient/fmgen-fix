@@ -31,7 +31,7 @@ fmgen-fix/
 - `fmgen.cpp` `opna.cpp` `opm.cpp` `psg.cpp` `fmtimer.cpp` `file.cpp`
 - `opp.cpp` (`FM::OPP` を使う場合)
 - `opz.cpp` (`FM::OPZ` を使う場合)
-- `opna_ext.cpp` (`FM::OPN2` / `FM::OPNBB` を使う場合)
+- `opna_ext.cpp` (`FM::OPN2` (YM2612) / `FM::OPN2C` (YM3438) / `FM::OPNBB` を使う場合)
 
 `fmgen.h` は `types.h` を include しないので、すべての翻訳単位に `types.h` を
 強制インクルードする (MSVC は `/FI types.h`、GCC / Clang は `-include types.h`)。
@@ -39,10 +39,10 @@ fmgen-fix/
 
 実チップに近づけるには、次のように使う。
 
-- `Init` / `SetRate` に、チップ本来のサンプリングレート (OPM・OPP・OPZ は clock / 64、OPN は clock / 72、OPNA・OPNB・OPN2 は
+- `Init` / `SetRate` に、チップ本来のサンプリングレート (OPM・OPP・OPZ は clock / 64、OPN は clock / 72、OPNA・OPNB・OPN2・OPN2C は
   clock / 144) を渡し、出力のレートには呼ぶ側で変換する。出力のレートを渡しても動くが、音程が少しずれる。
   SSG だけは `SetSSGRate` で出力のレートにできる
-- `Mix` が足す値は、OPNA・OPNB・OPN2 では 16 ビットを越えることがある。16 ビットにするときは、呼ぶ側で頭打ちにする
+- `Mix` が足す値は、OPNA・OPNB・OPN2・OPN2C では 16 ビットを越えることがある。16 ビットにするときは、呼ぶ側で頭打ちにする
 - `Init` の後に `SetTimerInMix(true)` を呼ぶ。CSM のキーオンがサンプルの単位で合う
 - FM と SSG の音量のつり合いは、使う側で決める。チップでは別の端子から出て、つり合いは基板によって違う。`SetVolumeFM` と
   `SetVolumePSG` で別々に変えるか、`MixSplit` で別のバッファに受けて混ぜる

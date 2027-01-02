@@ -3,12 +3,8 @@
 // fmgen 0.08 (Copyright (C) cisc 1998, 2003) を基にした追加実装。
 // fmgen 本体と同じ利用条件に従う (リポジトリ直下の readme.txt を参照)。
 //
-// fmgen 0.08 (cisc) に存在しない OPNBB (YM2610B) および
-// OPN2 (YM2612) の宣言。実装は opna_ext.cpp にある。
-//
-// OPN2 クラスの本体宣言は opna.h (FmGenEngine 修正済み) にある。
-// 本ファイルは OPNBB クラスの宣言と、OPN2 メソッドの宣言のみを含む。
-// (OPN2 のメンバ変数は opna.h の FM::OPN2 クラス定義に含まれる)
+// fmgen 0.08 (cisc) に存在しない OPNBB (YM2610B) と OPN2C (YM3438) の宣言。
+// OPN2 (YM2612) の宣言は opna.h にある。実装は、どれも opna_ext.cpp にある。
 
 #pragma once
 #include "opna.h"
@@ -29,10 +25,13 @@ public:
 };
 
 // ===========================================================================
-//  OPN2 (YM2612 / YM3438) — メソッド宣言のみ
-//  クラス定義 (メンバ変数を含む) は opna.h の FM::OPN2 にある。
-//  実装は opna_ext.cpp にある。
+//  OPN2C (YM3438)
+//  OPN2 (YM2612) との違いは、DAC が 0 をまたぐ所の段差が無いことだけ
 // ===========================================================================
-// OPN2 の全メソッドは opna_ext.cpp で定義される (宣言は opna.h に存在)。
+class OPN2C : public OPN2
+{
+public:
+    OPN2C() { dacstep = 0; }
+};
 
 }  // namespace FM

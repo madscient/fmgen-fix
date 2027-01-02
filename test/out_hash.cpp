@@ -302,7 +302,8 @@ void addOpn(std::vector<Section>& out, const char* chip, int clock, int nativeRa
     auto keyData = [=](Rng& r, int slots) { return slots << 4 | r.below(3) | (half == 2 ? r.below(2) << 2 : 0); };
 
     std::vector<Write> setup;
-    if (std::string(chip) != "OPN" && std::string(chip) != "OPN2")
+    const bool opn2 = std::string(chip) == "OPN2" || std::string(chip) == "OPN2C";
+    if (std::string(chip) != "OPN" && !opn2)
         setup.push_back({ 0x29, 0x80 });
     for (int h = 0; h < half; h++) for (int c = 0; c < 3; c++)
     {
@@ -361,7 +362,7 @@ void addOpn(std::vector<Section>& out, const char* chip, int clock, int nativeRa
             [](Rng& r) { return Write(0x22, 8 | r.below(8)); },
             [=](Rng& r) { return Write(ch(r) + 0xb4, 0xc0 | r.below(64)); },
             [=](Rng& r) { return Write(op(r) + 0x60, 0x80 | (3 + r.below(20))); } }) });
-    if (std::string(chip) != "OPN2")
+    if (!opn2)
     {
         std::vector<Generate> ssg = {
             [](Rng& r) { return Write(r.below(6), r.below(256)); },
@@ -414,7 +415,7 @@ void addOpn(std::vector<Section>& out, const char* chip, int clock, int nativeRa
               [](Rng& r) { return Write(0x1a, 0x20 + r.below(200)); },
               [](Rng& r) { return Write(0x1b, 100 + r.below(156)); } } });
     }
-    if (std::string(chip) == "OPN2")
+    if (opn2)
         out.push_back({ chip, "dac", nativeRate, make, setup, with({
             [](Rng& r) { return Write(0x2a, r.below(256)); },
             [](Rng& r) { return Write(0x2a, r.below(256)); },
@@ -449,6 +450,9 @@ std::vector<Section> sections()
     });
     addOpn(v, "OPN2", 7670453, 7670453 / 144, 6, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN2>>([&](FM::OPN2& c, std::vector<uint8>&) { c.Init(7670453, rate); });
+    });
+    addOpn(v, "OPN2C", 7670453, 7670453 / 144, 6, [](int rate) {
+        return std::make_unique<FmDevice<FM::OPN2C>>([&](FM::OPN2C& c, std::vector<uint8>&) { c.Init(7670453, rate); });
     });
     MakeDevice psg = [](int rate) { return std::make_unique<PsgDevice>(3579545, rate); };
     v.push_back({ "SSG", "tone", 3579545 / 16, psg, { { 0, 200 }, { 7, 0xf8 }, { 8, 15 }, { 9, 12 } },
