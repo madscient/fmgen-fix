@@ -401,6 +401,42 @@ void ymf288()
     }
     judge("S9", "YMF288 は TP 0〜7 で鳴らない", worst, 0, "", at);
 
+    // トーンを止めたときの直流。音量 15 のトーンの振れ幅の半分を 1 とした高さ。録音では、鳴っている間が -1 と 1、
+    // TP 0〜7 が 1、トーンとノイズを両方切ると 2、音量 0 が 0
+    auto range = [&](const Regs& r) {
+        auto c = make();
+        for (const auto& x : r) c->SetReg(x.first, x.second);
+        double lo = 1e9, hi = -1e9;
+        for (int i = 0; i < 40000; i++)
+        {
+            FM::Sample b[2] = {};
+            c->MixSplit(nullptr, b, 1);
+            lo = std::min(lo, double(b[0])), hi = std::max(hi, double(b[0]));
+        }
+        return std::make_pair(lo / (top / 2), hi / (top / 2));
+    };
+    const struct { const char* what; Regs r; double lo, hi; } stops[] = {
+        { "トーン", { { 0, 125 }, { 7, 0x3e }, { 8, 15 } }, -1, 1 },
+        { "TP 0", { { 0, 0 }, { 7, 0x3e }, { 8, 15 } }, 1, 1 },
+        { "TP 7", { { 0, 7 }, { 7, 0x3e }, { 8, 15 } }, 1, 1 },
+        { "両方切る", { { 0, 125 }, { 7, 0x3f }, { 8, 15 } }, 2, 2 },
+        { "両方切って、別のチャンネルでノイズ", { { 6, 1 }, { 7, 0x2f }, { 8, 15 } }, 2, 2 },
+        { "両方切って、エンベロープ", { { 7, 0x3f }, { 11, 4 }, { 13, 14 }, { 8, 16 } }, 0, 2 },
+        { "TP 0 でノイズも入れる", { { 0, 0 }, { 6, 1 }, { 7, 0x36 }, { 8, 15 } }, -1, 1 },
+        { "音量 0", { { 0, 125 }, { 7, 0x3e }, { 8, 0 } }, 0, 0 },
+    };
+    worst = 0, at = "";
+    for (const auto& x : stops)
+    {
+        const auto v = range(x.r);
+        const double d = std::max(std::fabs(v.first - x.lo), std::fabs(v.second - x.hi));
+        if (gVerbose)
+            printf("     YMF288 %s: %.2f〜%.2f / %.0f〜%.0f\n", x.what, v.first, v.second, x.lo, x.hi);
+        if (d > worst)
+            worst = d, at = x.what + text(" (%.2f〜%.2f)", v.first, v.second, 0);
+    }
+    judge("S11", "YMF288 の、トーンを止めたときの直流", worst, 0.01, "", at);
+
     // FM の TL 10h の正弦波と、SSG の音量 15 の矩形波の基音の比。録音 4 本とも 2.08 dB
     auto c = make();
     c->SetReg(0xb0, 7); c->SetReg(0xb4, 0xc0); c->SetReg(0xa4, 0x24); c->SetReg(0xa0, 0);

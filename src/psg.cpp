@@ -244,6 +244,17 @@ void PSG::Mix(Sample* dest, int nsamples)
 		nenable[0]  = (r7 >> 3) & 1;
 		nenable[1]  = (r7 >> 4) & 1;
 		nenable[2]  = (r7 >> 5) & 1;
+
+		// [FmGenEngine] YMF288 で、止まっているチャンネルの出力。stop は上の端に止めること、twice は 2 倍
+		int stop[3] = { 0, 0, 0 }, twice[3] = { 0, 0, 0 };
+		if (type == typeYMF288)
+		{
+			for (int i=0; i<3; i++)
+			{
+				stop[i] = !chenable[i] && !nenable[i];
+				twice[i] = stop[i] && !(r7 & (1 << i));
+			}
+		}
 		
 		int noise, sample;
 		uint env;
@@ -265,14 +276,14 @@ void PSG::Mix(Sample* dest, int nsamples)
 					for (int j=0; j < (1 << oversampling); j++)
 					{
 						int x, y, z;
-						x = (SCOUNT(0) & chenable[0]) - 1;
-						sample += (olevel[0] + x) ^ x;
+						x = ((SCOUNT(0) & chenable[0]) | stop[0]) - 1;
+						sample += ((olevel[0] << twice[0]) + x) ^ x;
 						scount[0] += speriod[0];
-						y = (SCOUNT(1) & chenable[1]) - 1;
-						sample += (olevel[1] + y) ^ y;
+						y = ((SCOUNT(1) & chenable[1]) | stop[1]) - 1;
+						sample += ((olevel[1] << twice[1]) + y) ^ y;
 						scount[1] += speriod[1];
-						z = (SCOUNT(2) & chenable[2]) - 1;
-						sample += (olevel[2] + z) ^ z;
+						z = ((SCOUNT(2) & chenable[2]) | stop[2]) - 1;
+						sample += ((olevel[2] << twice[2]) + z) ^ z;
 						scount[2] += speriod[2];
 					}
 					sample /= (1 << oversampling);
@@ -299,14 +310,14 @@ void PSG::Mix(Sample* dest, int nsamples)
 						ncount += nperiod;
 
 						int x, y, z;
-						x = ((SCOUNT(0) & chenable[0]) | (nenable[0] & noise)) - 1;		// 0 or -1
-						sample += (olevel[0] + x) ^ x;
+						x = ((SCOUNT(0) & chenable[0]) | (nenable[0] & noise) | stop[0]) - 1;		// 0 or -1
+						sample += ((olevel[0] << twice[0]) + x) ^ x;
 						scount[0] += speriod[0];
-						y = ((SCOUNT(1) & chenable[1]) | (nenable[1] & noise)) - 1;
-						sample += (olevel[1] + y) ^ y;
+						y = ((SCOUNT(1) & chenable[1]) | (nenable[1] & noise) | stop[1]) - 1;
+						sample += ((olevel[1] << twice[1]) + y) ^ y;
 						scount[1] += speriod[1];
-						z = ((SCOUNT(2) & chenable[2]) | (nenable[2] & noise)) - 1;
-						sample += (olevel[2] + z) ^ z;
+						z = ((SCOUNT(2) & chenable[2]) | (nenable[2] & noise) | stop[2]) - 1;
+						sample += ((olevel[2] << twice[2]) + z) ^ z;
 						scount[2] += speriod[2];
 					}
 					sample /= (1 << oversampling);
@@ -352,14 +363,14 @@ void PSG::Mix(Sample* dest, int nsamples)
 					ncount += nperiod;
 
 					int x, y, z;
-					x = ((SCOUNT(0) & chenable[0]) | (nenable[0] & noise)) - 1;		// 0 or -1
-					sample += (*p1 + x) ^ x;
+					x = ((SCOUNT(0) & chenable[0]) | (nenable[0] & noise) | stop[0]) - 1;		// 0 or -1
+					sample += ((*p1 << twice[0]) + x) ^ x;
 					scount[0] += speriod[0];
-					y = ((SCOUNT(1) & chenable[1]) | (nenable[1] & noise)) - 1;
-					sample += (*p2 + y) ^ y;
+					y = ((SCOUNT(1) & chenable[1]) | (nenable[1] & noise) | stop[1]) - 1;
+					sample += ((*p2 << twice[1]) + y) ^ y;
 					scount[1] += speriod[1];
-					z = ((SCOUNT(2) & chenable[2]) | (nenable[2] & noise)) - 1;
-					sample += (*p3 + z) ^ z;
+					z = ((SCOUNT(2) & chenable[2]) | (nenable[2] & noise) | stop[2]) - 1;
+					sample += ((*p3 << twice[2]) + z) ^ z;
 					scount[2] += speriod[2];
 				}
 				sample /= (1 << oversampling);

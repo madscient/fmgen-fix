@@ -63,7 +63,8 @@ public:
 	void SetVolume(int vol);
 	void SetChannelMask(int c);
 
-	// [FmGenEngine] 追加。YMF288 に内蔵のものは、段の大きさが違い、TP 0-7 で鳴らない。
+	// [FmGenEngine] 追加。YMF288 に内蔵のものは、段の大きさが違い、TP 0-7 で鳴らない。トーンを止めると、
+	// 音量に応じた直流が出る (トーンとノイズを両方切ると、その 2 倍)。
 	// 呼んだ後に SetVolume で表を作り直すこと
 	enum Type { typeYM2608, typeYMF288 };
 	void SetType(Type t) { type = t; }
