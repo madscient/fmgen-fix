@@ -409,8 +409,8 @@ M15 でタイマーを進めること。
    前提：2 つの違いが DAC だけであること (Nuked-OPN2 も、DAC だけを分けている)。
    外から見える変化：今まで `OPN2` を使っていた所の音が変わる。前の音は `OPN2C` で出る。
    やり直しの値段：fmgen-fix と FmGenEngine のクラスと名前、試験、両方の README、FMEngineTest の対照
-6. **YMF276 を `OPN2L`、YMF288 を `OPN3L` として足す (2027-01-03)。** データシートの名前は「YMF288 (OPN3-L)」。FitomHwIF は YMF288 を `OPN3` と呼ぶが、
-   利用者によると FitomHwIF の方が間違い。`OPN3` は YMF297 の名前で、FITOM_X もそう呼び分けている。
+6. **YMF276 を `OPN2L`、YMF288 を `OPN3L` として足す (2027-01-03)。** データシートの名前は「YMF288 (OPN3-L)」。`OPN3` は YMF297 の名前で、FITOM_X も
+   そう呼び分けている。FitomHwIF は YMF288 を `OPN3` と呼んでいたが、利用者が間違いとして `OPN3L` に直した。
    理由：実チップの録音で、YM2612・YM3438・YM2608 のどれとも違うと分かった。
    **`OPN3L` の音量の口は 1 つだけにする** (利用者が決めた)。FM・SSG・リズムの比がチップの中で決まっているため。決めたことの 4 の例外。fmgen-fix は `SetVolume`、FmGenEngine は
    `FmEngine_SetGain` だけで、部位は見せない。
