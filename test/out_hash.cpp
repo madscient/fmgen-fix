@@ -451,8 +451,8 @@ std::vector<Section> sections()
     addOpn(v, "OPN2", 7670453, 7670453 / 144, 6, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN2>>([&](FM::OPN2& c, std::vector<uint8>&) { c.Init(7670453, rate); });
     });
-    addOpn(v, "OPN3", 8000000, 8000000 / 144, 6, [](int rate) {
-        return std::make_unique<FmDevice<FM::OPN3>>([&](FM::OPN3& c, std::vector<uint8>&) { c.Init(8000000, rate); });
+    addOpn(v, "OPN3L", 8000000, 8000000 / 144, 6, [](int rate) {
+        return std::make_unique<FmDevice<FM::OPN3L>>([&](FM::OPN3L& c, std::vector<uint8>&) { c.Init(8000000, rate); });
     });
     addOpn(v, "OPN2L", 7670453, 7670453 / 144, 6, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN2L>>([&](FM::OPN2L& c, std::vector<uint8>&) { c.Init(7670453, rate); });

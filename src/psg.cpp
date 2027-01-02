@@ -96,8 +96,8 @@ void PSG::SetVolume(int volume)
 		-1429, -1587, -1749, -1867, -2001, -2162, -2307, -2423, -2555, -2711,
 		-2886, -3009, -3146, -3304, -3458, -3596, -3761, -4003, -4298, -4632,
 	};
-	// YMF288 は、チップの中で FM に足す 8 ビットの値。値の 1 は、オペレータ 1 個の最大が 8168 になる FM の
-	// 大きさで 16。ここでは上下に振り分けるので、その半分を掛ける
+	// YMF288 は、チップの中で FM に足す整数。いちばん上の段の振れ幅は、FM のオペレータ 1 個の最大 (8168) の
+	// 1/4 になる (データシートの値。録音とも合う)
 	static const uint8 stepsYMF288[30] =
 	{
 		252, 211, 178, 150, 126, 106,  89,  75,  63,  53,  45,  38,  32,  27,  23,
@@ -105,7 +105,7 @@ void PSG::SetVolume(int volume)
 	};
 	double gain = pow(10.0, volume / 40.0);
 	for (int i=0; i<30; i++)
-		EmitTable[31-i] = type == typeYMF288 ? int(stepsYMF288[i] * 8 * gain)
+		EmitTable[31-i] = type == typeYMF288 ? int(stepsYMF288[i] * (2042 / 252.0) * gain)
 											 : int(0x4000 / 3.0 * gain * pow(10.0, steps[i] / 2000.0));
 	EmitTable[1] = 0;
 	EmitTable[0] = 0;

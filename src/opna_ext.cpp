@@ -3,7 +3,7 @@
 // fmgen 0.08 (Copyright (C) cisc 1998, 2003) を基にした追加実装。
 // fmgen 本体と同じ利用条件に従う (リポジトリ直下の readme.txt を参照)。
 //
-// OPNBB (YM2610B) と OPN2 (YM2612)・OPN2C (YM3438)・OPN2L (YMF276)、OPN3 (YMF288) の実装。
+// OPNBB (YM2610B) と OPN2 (YM2612)・OPN2C (YM3438)・OPN2L (YMF276)、OPN3L (YMF288) の実装。
 // Channel4::SetMS/SetFB/Mute 等の inline 関数は fmgeninl.h で定義されるため、
 // fmgen.h → fmgeninl.h の順で include してから各実装を記述する。
 #include "headers.h"
@@ -34,23 +34,40 @@ void OPNBB::SetReg(uint addr, uint data)
 }
 
 // ===========================================================================
-//  OPN3
+//  OPN3L
 // ===========================================================================
-OPN3::OPN3()
+OPN3L::OPN3L()
 {
     extdac = false;
     psg.SetType(PSG::typeYMF288);
 }
 
-void OPN3::SetReg(uint addr, uint data)
+void OPN3L::SetReg(uint addr, uint data)
 {
     addr &= 0x1ff;
-    if ((addr >= 0x2d && addr <= 0x2f) || (addr >= 0x100 && addr <= 0x110))
+    if ((addr >= 0x2d && addr <= 0x2f) || (addr >= 0x100 && addr <= 0x10f))
         return;
+    // 割り込みのフラグの制御だけは残っている
+    if (addr == 0x110)
+        data &= 0x83;
     // CSM が無い。bit7 だけでは、CH3 は普通に鳴る
     if (addr == 0x27 && (data & 0xc0) == 0x80)
         data &= 0x3f;
     OPNA::SetReg(addr, data);
+}
+
+uint OPN3L::GetReg(uint addr)
+{
+    if (addr < 0x0e)
+        return psg.GetReg(addr);
+    return addr == 0xff ? 1 : 0;    // YM2608 互換モードの識別コード
+}
+
+void OPN3L::SetVolume(int db)
+{
+    SetVolumeFM(db);
+    SetVolumePSG(db);
+    SetVolumeRhythmTotal(db);
 }
 
 // ===========================================================================

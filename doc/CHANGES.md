@@ -29,7 +29,7 @@ fmgen 0.08 の `OPN2` は宣言だけで、実装が無い。6ch + DAC を実装
   無視する。
 - **`FM::OPN2C` (YM3438)**: `OPN2` の派生クラス。違いは DAC の段差 (27) だけ。
 - **`FM::OPN2L` (YMF276)**: `OPN2` の派生クラス (28)。
-- **`FM::OPN3` (YMF288)**: `OPNA` の派生クラス (29)。
+- **`FM::OPN3L` (YMF288)**: `OPNA` の派生クラス (29)。
 
 **6. `opna.h` / `opna.cpp` — `MixSplit` の追加**
 `OPN` / `OPNA` / `OPNB` に、FM 側 (ADPCM・リズムを含む) と SSG を別々の
@@ -224,11 +224,13 @@ OPM と OPN 系のエンベロープを、1 サンプルごとに進む 1 つの
 
 - FM の計算は `OPN2` と同じ。オペレータの 14 ビットを切らずに足し、チャンネルごとに 14 ビットで頭打ちにする。DAC の段差は無い
 
-**29. `opna_ext.h` / `opna_ext.cpp`、`opna.*`、`psg.*` — `OPN3` (YMF288) の追加**
+**29. `opna_ext.h` / `opna_ext.cpp`、`opna.*`、`psg.*` — `OPN3L` (YMF288) の追加**
 
 - FM の計算は `OPNA` と同じ。ADPCM-B と CSM が無く、分周は変わらない。`27h` の bit7 だけを立てても、CH3 は普通に鳴る
 - SSG の段は、1.5 dB の等間隔を 8 ビットの整数に丸めたもの。TP 0〜7 のトーンは鳴らない (`PSG::SetType`)
-- SSG はチップの中で FM と混ざる。`SetVolumeFM` と `SetVolumePSG` が同じ値のとき、FM との比がチップと同じになる
+- FM・SSG・リズムはチップの中で決まった比で混ざるので、音量の口は `SetVolume` の 1 つだけにした (`SetVolumeFM`・`SetVolumePSG` などは呼べない)。
+  SSG の音量 15 の振れ幅は、FM のオペレータ 1 個の最大の 1/4
+- `110h` は、割り込みのフラグの制御だけが効く
 - 外付けの DAC の丸めは掛けない
 - リズムは `OPNA` と同じ WAV ファイルで鳴らす
 

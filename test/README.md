@@ -89,7 +89,7 @@ test/build/Release/opz_cmp --only song  # 組を選ぶ：wave alg pitch env slow
 ## opn_cmp
 
 ```sh
-test/build/Release/opn_cmp OPN2             # OPN・OPNA・OPNB (YM2610)・OPNBB (YM2610B)・OPN3 (YMF288)・
+test/build/Release/opn_cmp OPN2             # OPN・OPNA・OPNB (YM2610)・OPNBB (YM2610B)・OPN3L (YMF288)・
                                             # OPN2 (YM2612)・OPN2C (YM3438)・OPN2L (YMF276)
 test/build/Release/opn_cmp OPN2 --only song # 組を選ぶ：pitch alg eg ssgeg lfo ch3 csm out dac song block key prescale
 test/build/Release/opn_cmp OPN2 --only eg -v  # 最初に食い違った所も出す
@@ -118,7 +118,7 @@ test/build/Release/ssg_cmp              # 約 7 秒。-v で値も全部出す
   レートで刻む)
 - FM とのつり合いを含めて、全体の音量は比べない。使う側が決めるもので、違いとして数えない
 - `S4`・`S7` の音量の段だけは、Nuked-OPNB ではなく実チップの録音と比べる。録音の値は 3 台ぶんを試験の中に持ち、その幅から外れたら NG
-- `OPN3` (YMF288) の SSG は、録音の段、TP 0〜7 で鳴らないこと、FM との比を見る
+- `OPN3L` (YMF288) の SSG は、録音の段、TP 0〜7 で鳴らないこと、FM との比を見る
 - `S5` は、直さないと決めた違い。今の形のまま動いていないかだけを見る
 
 ## out_hash

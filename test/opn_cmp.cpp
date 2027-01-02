@@ -1,6 +1,6 @@
 // fmgen の OPN 系の FM を、Nuked-OPN2 と Nuked-OPNB に 1 サンプルずつ比べる。
 //
-//   opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN3|OPN2|OPN2C|OPN2L> [--only <組>] [-v]
+//   opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN3L|OPN2|OPN2C|OPN2L> [--only <組>] [-v]
 //
 // 両方に同じ書き込みをし、オペレータの 14 ビットの出力と、左右の出力を全部比べる。
 // OPN2・OPN2C・OPN2L の相手は Nuked-OPN2、ほかの 5 つの相手は Nuked-OPNB。YM2608 と YM2203 の FM は、YM2610B と同じ計算をする
@@ -44,8 +44,8 @@ constexpr int PRE_SAMPLES = 3000;       // 曲の前に空回しする数
 constexpr int PRE_LEAD = 4;             // そのうち fmgen が少なく回す数。EG の時計が揃う
 constexpr int OP_LEAD = 2;              // オペレータの出力が、相手より早いサンプルの数
 
-enum class ChipType { OPN, OPNA, OPNB, OPNBB, OPN3, OPN2, OPN2C, OPN2L };
-const char* const kNames[] = { "OPN", "OPNA", "OPNB", "OPNBB", "OPN3", "OPN2", "OPN2C", "OPN2L" };
+enum class ChipType { OPN, OPNA, OPNB, OPNBB, OPN3L, OPN2, OPN2C, OPN2L };
+const char* const kNames[] = { "OPN", "OPNA", "OPNB", "OPNBB", "OPN3L", "OPN2", "OPN2C", "OPN2L" };
 ChipType gChip = ChipType::OPN2;
 bool opn2() { return gChip >= ChipType::OPN2; }
 constexpr int DAC_STEP = 7;             // YM2612 の DAC が 0 をまたぐ所で余分に跳ぶ段の数。実チップの値
@@ -244,8 +244,8 @@ std::unique_ptr<Dut> makeDut()
         return std::make_unique<FmgenDut<FM::OPNB>>([](FM::OPNB& c) { c.Init(CLOCK, 48000); });
     case ChipType::OPNBB:
         return std::make_unique<FmgenDut<FM::OPNBB>>([](FM::OPNBB& c) { c.Init(CLOCK, 48000); });
-    case ChipType::OPN3:
-        return std::make_unique<FmgenDut<FM::OPN3>>([](FM::OPN3& c) { c.Init(CLOCK, 48000, false, "?/"); c.SetReg(0x29, 0x80); });
+    case ChipType::OPN3L:
+        return std::make_unique<FmgenDut<FM::OPN3L>>([](FM::OPN3L& c) { c.Init(CLOCK, 48000, false, "?/"); c.SetReg(0x29, 0x80); });
     case ChipType::OPN2:
         return std::make_unique<FmgenDut<FM::OPN2>>([](FM::OPN2& c) { c.Init(CLOCK, 48000); });
     case ChipType::OPN2C:
@@ -360,7 +360,7 @@ Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false
         }
         else if (opn2())
             l = r.left[t] * ref->scale(), rt = r.right[t] * ref->scale();
-        else if (gChip == ChipType::OPN3)
+        else if (gChip == ChipType::OPN3L)
             l = r.left[t] * ref->scale(), rt = r.right[t] * ref->scale();
         else
             l = dac10(r.left[t]) * ref->scale(), rt = dac10(r.right[t]) * ref->scale();
@@ -648,7 +648,7 @@ void judge(const char* id, const char* what, bool ok)
 // YMF288 には CSM が無い。タイマー A があふれても鳴らず、CH3 の TL と音程は普通のまま
 void noCsm()
 {
-    FM::OPN3 c;
+    FM::OPN3L c;
     c.Init(8000000, 48000, false, "?/");
     c.SetTimerInMix(true);
     auto peak = [&](int n) {
@@ -669,11 +669,22 @@ void noCsm()
     const int plain = peak(4000);
     c.SetReg(0x27, 0x80);
     judge("N3", "CSM が無い：TL が外れない", plain > 1000 && std::abs(peak(4000) - plain) < 8);
+
+    // 割り込みのフラグの制御は残っている。タイマー A のフラグが、110h の bit0 で隠れ、bit7 で消える
+    c.SetReg(0x27, 0x05);
+    peak(4000);
+    const uint set = c.ReadStatusEx();
+    c.SetReg(0x110, 0x01);
+    const uint masked = c.ReadStatusEx();
+    c.SetReg(0x110, 0x00);
+    c.SetReg(0x27, 0x00);
+    c.SetReg(0x110, 0x80);
+    judge("-", "110h でフラグを隠し、消す", set == 1 && masked == 0 && c.ReadStatusEx() == 0);
 }
 
 void csm()
 {
-    if (gChip == ChipType::OPN3)
+    if (gChip == ChipType::OPN3L)
         return noCsm();
     Tally t;
     for (int k = 0; k < 12; k++)
@@ -985,7 +996,7 @@ void prescalers()
 {
     if (gChip == ChipType::OPN) prescaler<FM::OPN>(false, "分周の書き込みの順");
     if (gChip == ChipType::OPNA) prescaler<FM::OPNA>(false, "分周の書き込みの順");
-    if (gChip == ChipType::OPN3) prescaler<FM::OPN3>(true, "分周は変わらない");
+    if (gChip == ChipType::OPN3L) prescaler<FM::OPN3L>(true, "分周は変わらない");
 }
 
 const std::pair<const char*, void (*)()> kGroups[] = {
@@ -995,7 +1006,7 @@ const std::pair<const char*, void (*)()> kGroups[] = {
 
 int usage()
 {
-    fprintf(stderr, "usage: opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN3|OPN2|OPN2C|OPN2L> [--only <組>] [-v]\n組:");
+    fprintf(stderr, "usage: opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN3L|OPN2|OPN2C|OPN2L> [--only <組>] [-v]\n組:");
     for (const auto& g : kGroups)
         fprintf(stderr, " %s", g.first);
     fprintf(stderr, "\n");

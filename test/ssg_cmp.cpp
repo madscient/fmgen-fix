@@ -360,7 +360,7 @@ void volume()
 void ymf288()
 {
     auto make = [] {
-        auto c = std::make_unique<FM::OPN3>();
+        auto c = std::make_unique<FM::OPN3L>();
         c->Init(8000000, 8000000 / 144, false, "?/");
         c->SetSSGRate(1000000);
         return c;
