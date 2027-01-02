@@ -25,6 +25,7 @@
 
 #include "types.h"
 #include "opna.h"
+#include "opna_ext.h"
 #include "psg.h"
 
 extern "C" {
@@ -355,6 +356,67 @@ void volume()
     judge("-", "別のチップの SSG の音量を -20 dB にしたときの変化", worst, 0, "dB", at);
 }
 
+// YMF288 に内蔵の SSG。実チップの録音と比べる
+void ymf288()
+{
+    auto make = [] {
+        auto c = std::make_unique<FM::OPN3>();
+        c->Init(8000000, 8000000 / 144, false, "?/");
+        c->SetSSGRate(1000000);
+        return c;
+    };
+    auto swingOf = [&](const Regs& r, int n) {
+        auto c = make();
+        for (const auto& x : r) c->SetReg(x.first, x.second);
+        Wave w(static_cast<size_t>(n));
+        for (auto& x : w)
+        {
+            FM::Sample b[2] = {};
+            c->MixSplit(nullptr, b, 1);
+            x = b[0];
+        }
+        return swing(w);
+    };
+    // 固定音量 15〜1 の大きさ (dB)。3 本の録音の中央値
+    const double level[15] = { 0, -3.03, -5.98, -9.04, -11.97, -14.94, -17.90, -20.77, -23.94, -27.17, -29.94, -32.43, -35.99, -42.03, -48.31 };
+    const double top = swingOf({ { 0, 125 }, { 7, 0x3e }, { 8, 15 } }, 20000);
+    double worst = 0;
+    std::string at;
+    for (int v = 15; v > 0; v--)
+    {
+        const double a = dB(swingOf({ { 0, 125 }, { 7, 0x3e }, { 8, v } }, 20000) / top), d = std::fabs(a - level[15 - v]);
+        if (gVerbose)
+            printf("     YMF288 音量 %2d: %.2f / %.2f dB\n", v, a, level[15 - v]);
+        if (d > worst)
+            worst = d, at = text("音量 %.0f (%.2f / %.2f dB)", v, a, level[15 - v]);
+    }
+    judge("S4", "YMF288 の固定音量の段", worst, 0.35, "dB", at);
+
+    worst = 0, at = "";
+    for (int tp : { 0, 1, 7, 8, 12 })
+    {
+        const double a = swingOf({ { 0, tp }, { 7, 0x3e }, { 8, 15 } }, 20000) > 0, d = std::fabs(a - (tp >= 8));
+        if (d > worst)
+            worst = d, at = text("TP %.0f", tp, 0, 0);
+    }
+    judge("S9", "YMF288 は TP 0〜7 で鳴らない", worst, 0, "", at);
+
+    // FM の TL 10h の正弦波と、SSG の音量 15 の矩形波の基音の比。録音 4 本とも 2.08 dB
+    auto c = make();
+    c->SetReg(0xb0, 7); c->SetReg(0xb4, 0xc0); c->SetReg(0xa4, 0x24); c->SetReg(0xa0, 0);
+    for (int s = 0; s < 4; s++) c->SetReg(0x40 + s * 4, s == 3 ? 0x10 : 0x7f);
+    c->SetReg(0x3c, 2); c->SetReg(0x5c, 31); c->SetReg(0x8c, 15); c->SetReg(0x28, 0xf0);
+    Wave w(4000);
+    for (auto& x : w)
+    {
+        FM::Sample b[2] = {};
+        c->MixSplit(b, nullptr, 1);
+        x = b[0];
+    }
+    const double ratio = dB(top / 2 * 4 / 3.14159265 / (swing(w) / 2));
+    judge("S10", "YMF288 の FM と SSG の比 (2.08 dB から)", std::fabs(ratio - 2.08), 0.15, "dB", text("%.2f dB", ratio, 0, 0));
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -369,6 +431,7 @@ int main(int argc, char** argv)
     dac();
     envelope();
     volume();
+    ymf288();
     printf("%d 項目のうち、違い %d\n", gItems, gNg);
     return gNg ? 1 : 0;
 }

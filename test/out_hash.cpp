@@ -302,7 +302,7 @@ void addOpn(std::vector<Section>& out, const char* chip, int clock, int nativeRa
     auto keyData = [=](Rng& r, int slots) { return slots << 4 | r.below(3) | (half == 2 ? r.below(2) << 2 : 0); };
 
     std::vector<Write> setup;
-    const bool opn2 = std::string(chip) == "OPN2" || std::string(chip) == "OPN2C";
+    const bool opn2 = std::string(chip).substr(0, 4) == "OPN2";
     if (std::string(chip) != "OPN" && !opn2)
         setup.push_back({ 0x29, 0x80 });
     for (int h = 0; h < half; h++) for (int c = 0; c < 3; c++)
@@ -450,6 +450,12 @@ std::vector<Section> sections()
     });
     addOpn(v, "OPN2", 7670453, 7670453 / 144, 6, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN2>>([&](FM::OPN2& c, std::vector<uint8>&) { c.Init(7670453, rate); });
+    });
+    addOpn(v, "OPN3", 8000000, 8000000 / 144, 6, [](int rate) {
+        return std::make_unique<FmDevice<FM::OPN3>>([&](FM::OPN3& c, std::vector<uint8>&) { c.Init(8000000, rate); });
+    });
+    addOpn(v, "OPN2L", 7670453, 7670453 / 144, 6, [](int rate) {
+        return std::make_unique<FmDevice<FM::OPN2L>>([&](FM::OPN2L& c, std::vector<uint8>&) { c.Init(7670453, rate); });
     });
     addOpn(v, "OPN2C", 7670453, 7670453 / 144, 6, [](int rate) {
         return std::make_unique<FmDevice<FM::OPN2C>>([&](FM::OPN2C& c, std::vector<uint8>&) { c.Init(7670453, rate); });

@@ -96,9 +96,17 @@ void PSG::SetVolume(int volume)
 		-1429, -1587, -1749, -1867, -2001, -2162, -2307, -2423, -2555, -2711,
 		-2886, -3009, -3146, -3304, -3458, -3596, -3761, -4003, -4298, -4632,
 	};
-	double base = 0x4000 / 3.0 * pow(10.0, volume / 40.0);
+	// YMF288 は、チップの中で FM に足す 8 ビットの値。値の 1 は、オペレータ 1 個の最大が 8168 になる FM の
+	// 大きさで 16。ここでは上下に振り分けるので、その半分を掛ける
+	static const uint8 stepsYMF288[30] =
+	{
+		252, 211, 178, 150, 126, 106,  89,  75,  63,  53,  45,  38,  32,  27,  23,
+		 19,  16,  13,  11,   9,   8,   7,   6,   5,   4,   3,   2,   2,   1,   1,
+	};
+	double gain = pow(10.0, volume / 40.0);
 	for (int i=0; i<30; i++)
-		EmitTable[31-i] = int(base * pow(10.0, steps[i] / 2000.0));
+		EmitTable[31-i] = type == typeYMF288 ? int(stepsYMF288[i] * 8 * gain)
+											 : int(0x4000 / 3.0 * gain * pow(10.0, steps[i] / 2000.0));
 	EmitTable[1] = 0;
 	EmitTable[0] = 0;
 
@@ -227,9 +235,12 @@ void PSG::Mix(Sample* dest, int nsamples)
 
 	if ((r7 & 0x3f) | ((reg[8] | reg[9] | reg[10]) & 0x1f))
 	{
-		chenable[0] = (r7 & 0x01) && (speriod[0] <= (1 << toneshift));
-		chenable[1] = (r7 & 0x02) && (speriod[1] <= (1 << toneshift));
-		chenable[2] = (r7 & 0x04) && (speriod[2] <= (1 << toneshift));
+		// [FmGenEngine] YMF288 は TP 0-7 で鳴らない
+		auto sounds = [this](int c) { return speriod[c] <= (1 << toneshift)
+			&& (type != typeYMF288 || reg[c*2] >= 8 || (reg[c*2+1] & 15)); };
+		chenable[0] = (r7 & 0x01) && sounds(0);
+		chenable[1] = (r7 & 0x02) && sounds(1);
+		chenable[2] = (r7 & 0x04) && sounds(2);
 		nenable[0]  = (r7 >> 3) & 1;
 		nenable[1]  = (r7 >> 4) & 1;
 		nenable[2]  = (r7 >> 5) & 1;

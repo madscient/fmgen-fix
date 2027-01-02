@@ -3,7 +3,7 @@
 // fmgen 0.08 (Copyright (C) cisc 1998, 2003) を基にした追加実装。
 // fmgen 本体と同じ利用条件に従う (リポジトリ直下の readme.txt を参照)。
 //
-// OPNBB (YM2610B) と OPN2 (YM2612)・OPN2C (YM3438) の実装。
+// OPNBB (YM2610B) と OPN2 (YM2612)・OPN2C (YM3438)・OPN2L (YMF276)、OPN3 (YMF288) の実装。
 // Channel4::SetMS/SetFB/Mute 等の inline 関数は fmgeninl.h で定義されるため、
 // fmgen.h → fmgeninl.h の順で include してから各実装を記述する。
 #include "headers.h"
@@ -31,6 +31,26 @@ void OPNBB::SetReg(uint addr, uint data)
     } else {
         OPNB::SetReg(addr, data);
     }
+}
+
+// ===========================================================================
+//  OPN3
+// ===========================================================================
+OPN3::OPN3()
+{
+    extdac = false;
+    psg.SetType(PSG::typeYMF288);
+}
+
+void OPN3::SetReg(uint addr, uint data)
+{
+    addr &= 0x1ff;
+    if ((addr >= 0x2d && addr <= 0x2f) || (addr >= 0x100 && addr <= 0x110))
+        return;
+    // CSM が無い。bit7 だけでは、CH3 は普通に鳴る
+    if (addr == 0x27 && (data & 0xc0) == 0x80)
+        data &= 0x3f;
+    OPNA::SetReg(addr, data);
 }
 
 // ===========================================================================
@@ -236,6 +256,7 @@ void OPN2::Mix(Sample* buffer, int nsamples)
 
 // チップはチャンネルごとに、オペレータを 9 ビットに切って S1・S3・S2・S4 の順に足し、足すたびに
 // 9 ビットに収める。DAC は 9 ビットで、6 チャンネルを順に出すので、チャンネルの和は頭打ちにならない。
+// YMF276 は 14 ビットのまま同じことをする。YMF276 の 6 チャンネルの和が、どこで頭打ちになるかは分かっていない
 //
 // YM2612 の DAC は、0 をまたぐ所で大きく跳ぶ。チャンネルごとに起き、出さない側にも同じだけ出る。大きさは
 // 実チップの録音から解いた (7.0〜7.3 段、出さない側は 6.6〜7.2 段)。無音に直流が乗らないように、負の側だけを下げる
@@ -250,6 +271,7 @@ void OPN2::MixBlock(Sample* buffer, int nsamples)
         return;
     }
 
+    const int hi = 0x1fff >> outshift, lo = ~hi;
     Sample* limit = buffer + nsamples * 2;
     for (Sample* dest = buffer; dest < limit; dest += 2) {
         chip.Clock();
@@ -261,21 +283,21 @@ void OPN2::MixBlock(Sample* buffer, int nsamples)
             const int a = act >> (i * 2);
             if (a & 1) {
                 a & 2 ? ch[i].CalcL() : ch[i].Calc();
-                s = ch[i].OutM1() >> 5;
-                s = Limit(s + (ch[i].OutM2() >> 5), 255, -256);
-                s = Limit(s + (ch[i].OutC1() >> 5), 255, -256);
-                s = Limit(s + (ch[i].OutC2() >> 5), 255, -256);
+                s = ch[i].OutM1() >> outshift;
+                s = Limit(s + (ch[i].OutM2() >> outshift), hi, lo);
+                s = Limit(s + (ch[i].OutC1() >> outshift), hi, lo);
+                s = Limit(s + (ch[i].OutC2() >> outshift), hi, lo);
             }
             // DAC モードでは、CH6 の音だけが DAC の値に置き換わる。中の計算は進み続ける
             if (i == 5 && dacen)
-                s = dacout;
+                s = dacout << (5 - outshift);
             if (pan[i] & 2) l += s;
             if (pan[i] & 1) r += s;
             if (s < 0) l -= dacstep, r -= dacstep;
         }
-        // 9 ビットを、ほかのチップと同じ大きさに戻す
-        StoreSample(dest[0], (l * fmvolume) >> 9);
-        StoreSample(dest[1], (r * fmvolume) >> 9);
+        // 切った桁を、ほかのチップと同じ大きさに戻す。14 ビットの 6 チャンネルは、音量を上げると 32 ビットを越える
+        StoreSample(dest[0], ISample(((long long)l * fmvolume) >> (14 - outshift)));
+        StoreSample(dest[1], ISample(((long long)r * fmvolume) >> (14 - outshift)));
     }
 }
 

@@ -1,10 +1,11 @@
 // fmgen の OPN 系の FM を、Nuked-OPN2 と Nuked-OPNB に 1 サンプルずつ比べる。
 //
-//   opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN2|OPN2C> [--only <組>] [-v]
+//   opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN3|OPN2|OPN2C|OPN2L> [--only <組>] [-v]
 //
 // 両方に同じ書き込みをし、オペレータの 14 ビットの出力と、左右の出力を全部比べる。
-// OPN2 と OPN2C の相手は Nuked-OPN2、ほかの 4 つの相手は Nuked-OPNB。YM2608 と YM2203 の FM は、YM2610B と同じ計算をする
-// ものとして比べる。YM2612 の DAC の段差は、実チップで測った大きさを、相手の YM3438 の出力に足して比べる。OPN では前の 3 チャンネルだけを見て、出力は DAC の形を別に計算して比べる。
+// OPN2・OPN2C・OPN2L の相手は Nuked-OPN2、ほかの 5 つの相手は Nuked-OPNB。YM2608 と YM2203 の FM は、YM2610B と同じ計算をする
+// ものとして比べる。YM2612 の DAC の段差は、実チップで測った大きさを、相手の YM3438 の出力に足して比べる。
+// YMF276 の模型は無いので、左右の出力は、相手の 24 個のオペレータの出力から、チャンネルごとに 14 ビットで頭打ちにして作る。OPN では前の 3 チャンネルだけを見て、出力は DAC の形を別に計算して比べる。
 // 違いが無ければ終了コード 0、あれば 1、使い方の誤りは 2。
 //
 // 内部の値を読むため、private と protected を public に置き換えてビルドする (CMakeLists.txt)。
@@ -43,10 +44,10 @@ constexpr int PRE_SAMPLES = 3000;       // 曲の前に空回しする数
 constexpr int PRE_LEAD = 4;             // そのうち fmgen が少なく回す数。EG の時計が揃う
 constexpr int OP_LEAD = 2;              // オペレータの出力が、相手より早いサンプルの数
 
-enum class ChipType { OPN, OPNA, OPNB, OPNBB, OPN2, OPN2C };
-const char* const kNames[] = { "OPN", "OPNA", "OPNB", "OPNBB", "OPN2", "OPN2C" };
+enum class ChipType { OPN, OPNA, OPNB, OPNBB, OPN3, OPN2, OPN2C, OPN2L };
+const char* const kNames[] = { "OPN", "OPNA", "OPNB", "OPNBB", "OPN3", "OPN2", "OPN2C", "OPN2L" };
 ChipType gChip = ChipType::OPN2;
-bool opn2() { return gChip == ChipType::OPN2 || gChip == ChipType::OPN2C; }
+bool opn2() { return gChip >= ChipType::OPN2; }
 constexpr int DAC_STEP = 7;             // YM2612 の DAC が 0 をまたぐ所で余分に跳ぶ段の数。実チップの値
 bool gVerbose = false;
 int gItems = 0, gNg = 0;
@@ -243,10 +244,14 @@ std::unique_ptr<Dut> makeDut()
         return std::make_unique<FmgenDut<FM::OPNB>>([](FM::OPNB& c) { c.Init(CLOCK, 48000); });
     case ChipType::OPNBB:
         return std::make_unique<FmgenDut<FM::OPNBB>>([](FM::OPNBB& c) { c.Init(CLOCK, 48000); });
+    case ChipType::OPN3:
+        return std::make_unique<FmgenDut<FM::OPN3>>([](FM::OPN3& c) { c.Init(CLOCK, 48000, false, "?/"); c.SetReg(0x29, 0x80); });
     case ChipType::OPN2:
         return std::make_unique<FmgenDut<FM::OPN2>>([](FM::OPN2& c) { c.Init(CLOCK, 48000); });
     case ChipType::OPN2C:
         return std::make_unique<FmgenDut<FM::OPN2C>>([](FM::OPN2C& c) { c.Init(CLOCK, 48000); });
+    case ChipType::OPN2L:
+        return std::make_unique<FmgenDut<FM::OPN2L>>([](FM::OPN2L& c) { c.Init(CLOCK, 48000); });
     }
     return nullptr;
 }
@@ -280,7 +285,7 @@ int dac10(int v)
 }
 
 // 同じ書き込みをして、最初の鍵から後ろを比べる。
-// carriers は、OPN の出力を計算するときに足すオペレータ (ビット 0 から S1・S2・S3・S4)。0 なら出力は見ない
+// carriers は、OPN と OPN2L の出力を計算するときに足すオペレータ (ビット 0 から S1・S2・S3・S4)。0 なら出力は見ない
 Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false)
 {
     Trace r, d;
@@ -327,6 +332,11 @@ Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false
                 x.first = int(t - start), x.where = i;
         }
     }
+    // OPN2L の左右は、曲の頭で決めたまま変えない組でだけ見る
+    int pan[6] = { 3, 3, 3, 3, 3, 3 };
+    for (const auto& x : w)
+        if (x.first >= 0 && (x.first & 0xfc) == 0xb4)
+            pan[(x.first >> 8 & 1) * 3 + (x.first & 3)] = x.second >> 6;
     for (size_t t = start; t < end; t++)
     {
         int l = 0, rt = 0, lead = ref->lead();
@@ -337,14 +347,27 @@ Result compare(const Writes& w, int samples, int carriers = 0, bool opnb = false
             l = rt = dac10(l);
             lead = OP_LEAD;
         }
+        else if (gChip == ChipType::OPN2L)
+        {
+            for (int c = 0; c < 6; c++)
+            {
+                int s = 0;
+                for (int k : { 0, 2, 1, 3 })
+                    s = std::min(std::max(s + (carriers >> k & 1 ? r.op[k * 6 + c][t] : 0), -8192), 8191);
+                l += pan[c] & 2 ? s : 0, rt += pan[c] & 1 ? s : 0;
+            }
+            lead = OP_LEAD;
+        }
         else if (opn2())
+            l = r.left[t] * ref->scale(), rt = r.right[t] * ref->scale();
+        else if (gChip == ChipType::OPN3)
             l = r.left[t] * ref->scale(), rt = r.right[t] * ref->scale();
         else
             l = dac10(r.left[t]) * ref->scale(), rt = dac10(r.right[t]) * ref->scale();
         x.out += d.left[t - lead] != l || d.right[t - lead] != rt;
         x.loud += double(l) * l + double(rt) * rt;
     }
-    if ((gChip == ChipType::OPN && !carriers) || opnb)
+    if (((gChip == ChipType::OPN || gChip == ChipType::OPN2L) && !carriers) || opnb)
         x.out = 0, x.loud = 1e9;
     if (gVerbose && x.bad)
     {
@@ -616,8 +639,42 @@ void channel3()
     t.judge("N11", "CH3 の効果音モード");
 }
 
+void judge(const char* id, const char* what, bool ok)
+{
+    gItems++, gNg += !ok;
+    printf("%s %-4s %s\n", ok ? "ok" : "NG", id, what);
+}
+
+// YMF288 には CSM が無い。タイマー A があふれても鳴らず、CH3 の TL と音程は普通のまま
+void noCsm()
+{
+    FM::OPN3 c;
+    c.Init(8000000, 48000, false, "?/");
+    c.SetTimerInMix(true);
+    auto peak = [&](int n) {
+        int p = 0;
+        for (int i = 0; i < n; i++)
+        {
+            FM::Sample b[2] = {};
+            c.Mix(b, 1);
+            p = std::max(p, std::abs(int(b[0])));
+        }
+        return p;
+    };
+    c.SetReg(0xb2, 7); c.SetReg(0xb6, 0xc0); c.SetReg(0xa6, A4 >> 8); c.SetReg(0xa2, A4 & 0xff);
+    for (int s = 0; s < 4; s++) c.SetReg(0x32 + s * 4, 1), c.SetReg(0x42 + s * 4, 0x20), c.SetReg(0x52 + s * 4, 31), c.SetReg(0x82 + s * 4, 15);
+    c.SetReg(0x24, 0xff); c.SetReg(0x25, 0); c.SetReg(0x27, 0x95);
+    judge("N3", "CSM が無い：鍵が入らない", peak(4000) == 0);
+    c.SetReg(0x27, 0); c.SetReg(0x28, 0xf2);
+    const int plain = peak(4000);
+    c.SetReg(0x27, 0x80);
+    judge("N3", "CSM が無い：TL が外れない", plain > 1000 && std::abs(peak(4000) - plain) < 8);
+}
+
 void csm()
 {
+    if (gChip == ChipType::OPN3)
+        return noCsm();
     Tally t;
     for (int k = 0; k < 12; k++)
     {
@@ -669,6 +726,25 @@ void dac()
 {
     if (!opn2())
         return;
+    if (gChip == ChipType::OPN2L)
+    {
+        // 相手が無い。DAC の音だけなら、YM3438 と同じになる
+        FM::OPN2C a;
+        FM::OPN2L b;
+        a.Init(8000000, 48000); b.Init(8000000, 48000);
+        long bad = 0;
+        for (int v = 0; v < 256; v++)
+        {
+            FM::Sample x[2] = {}, y[2] = {};
+            for (int r : { 0x2b, 0x2a })
+                a.SetReg(r, r == 0x2a ? v : 0x80), b.SetReg(r, r == 0x2a ? v : 0x80);
+            a.Mix(x, 1); b.Mix(y, 1);
+            bad += x[0] != y[0] || x[1] != y[1] || (v != 128 && !x[0]);
+        }
+        gItems++, gNg += bad > 0;
+        printf("%s N8   DAC の音が YM3438 と同じ : 違う値 %ld / 256\n", bad ? "NG" : "ok", bad);
+        return;
+    }
     Tally t;
     for (int k = 0; k < 4; k++)
     {
@@ -888,14 +964,38 @@ void key()
     judge("鳴らしてすぐ離すと、1 サンプルで離れる", released);
 }
 
+// 2Dh〜2Fh。書いた順で、どの分周になるか (0 が 1/6、1 が 1/3、2 が 1/2)。2Eh の後の 2Dh で戻らないことは、YM2608 の実チップで確かめた
+template<class Chip> void prescaler(bool fixed, const char* what)
+{
+    const std::pair<std::vector<int>, int> cases[] = {
+        { {}, 0 }, { { 0x2d }, 0 }, { { 0x2e }, 1 }, { { 0x2d, 0x2e }, 1 }, { { 0x2d, 0x2e, 0x2d }, 1 }, { { 0x2f }, 2 },
+        { { 0x2d, 0x2e, 0x2f }, 2 }, { { 0x2d, 0x2e, 0x2f, 0x2d }, 0 }, { { 0x2f, 0x2d, 0x2e }, 1 },
+    };
+    int bad = 0;
+    for (const auto& x : cases)
+    {
+        Chip c;
+        c.Init(8000000, 48000);
+        for (int r : x.first) c.SetReg(r, 0);
+        bad += c.prescale != (fixed ? 0 : x.second);
+    }
+    judge("N15", what, bad == 0);
+}
+void prescalers()
+{
+    if (gChip == ChipType::OPN) prescaler<FM::OPN>(false, "分周の書き込みの順");
+    if (gChip == ChipType::OPNA) prescaler<FM::OPNA>(false, "分周の書き込みの順");
+    if (gChip == ChipType::OPN3) prescaler<FM::OPN3>(true, "分周は変わらない");
+}
+
 const std::pair<const char*, void (*)()> kGroups[] = {
     { "pitch", pitch }, { "alg", algorithm }, { "eg", envelope }, { "ssgeg", ssgeg }, { "lfo", lfo }, { "ch3", channel3 }, { "csm", csm },
-    { "out", output }, { "dac", dac }, { "song", song }, { "block", block }, { "key", key },
+    { "out", output }, { "dac", dac }, { "song", song }, { "block", block }, { "key", key }, { "prescale", prescalers },
 };
 
 int usage()
 {
-    fprintf(stderr, "usage: opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN2|OPN2C> [--only <組>] [-v]\n組:");
+    fprintf(stderr, "usage: opn_cmp <OPN|OPNA|OPNB|OPNBB|OPN3|OPN2|OPN2C|OPN2L> [--only <組>] [-v]\n組:");
     for (const auto& g : kGroups)
         fprintf(stderr, " %s", g.first);
     fprintf(stderr, "\n");
@@ -911,7 +1011,7 @@ int main(int argc, char** argv)
     if (argc < 2)
         return usage();
     bool known = false;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 8; i++)
         if (!strcmp(argv[1], kNames[i]))
             gChip = ChipType(i), known = true;
     if (!known)

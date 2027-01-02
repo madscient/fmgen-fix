@@ -92,6 +92,7 @@ void OPNBase::SetParameter(Channel4* ch, uint addr, uint data)
 void OPNBase::Reset()
 {
 	status = 0;
+	prelatch = 1;
 	SetPrescaler(0);
 	Timer::Reset();
 	psg.Reset();
@@ -120,6 +121,14 @@ void OPNBase::SetPrescaler(uint p)
 		chip.SetRatio(ratio);
 		psg.SetClock(clock / table[p][1], ssgrate ? ssgrate : psgrate);	// [FmGenEngine] ssgrate を追加
 	}
+}
+
+//	[FmGenEngine] 追加。チップは 2Dh と 2Eh でそれぞれのラッチを立て、2Fh で両方を下ろす。
+//	2Eh の後に 2Dh だけを書いても 1/6 に戻らない (YM2608 の実チップで確かめた)
+void OPNBase::SelectPrescaler(uint addr)
+{
+	prelatch = addr == 0x2f ? 0 : prelatch | (addr == 0x2d ? 1 : 2);
+	SetPrescaler(prelatch & 2 ? 1 : prelatch ? 0 : 2);
 }
 
 //	初期化
@@ -281,7 +290,7 @@ void OPN::SetReg(uint addr, uint data)
 		break;
 
 	case 0x2d: case 0x2e: case 0x2f:
-		SetPrescaler(addr-0x2d);
+		SelectPrescaler(addr);
 		break;
 
 	// F-Number
@@ -569,7 +578,7 @@ void OPNABase::SetReg(uint addr, uint data)
 	
 	// Prescaler -------------------------------------------------------------
 	case 0x2d: case 0x2e: case 0x2f:
-		SetPrescaler(addr-0x2d);
+		SelectPrescaler(addr);
 		break;
 	
 	// F-Number --------------------------------------------------------------
@@ -1066,7 +1075,7 @@ void OPNABase::Mix6(Sample* buffer, int nsamples, int activech)
 {
 	// DAC (YM3016) の形にする。1 ビット捨てた分は、音量で戻す。チップは ADPCM とリズムも足してから
 	// 丸めるが、それらは別に音量を掛けて足すので、FM だけで丸める
-#define IStoSample(s)	((RoundToDAC(s) * fmvolume) >> 13)
+#define IStoSample(s)	(((extdac ? RoundToDAC(s) : Limit(s, 0x7fff, -0x8000)) * fmvolume) >> 13)
 
 	Sample* limit = buffer + nsamples * 2;
 	for (Sample* dest = buffer; dest < limit; dest+=2)

@@ -100,6 +100,7 @@ namespace FM
 	protected:
 		void	SetParameter(Channel4* ch, uint addr, uint data);
 		void	SetPrescaler(uint p);
+		void	SelectPrescaler(uint addr);	// [FmGenEngine] 追加。2Dh-2Fh
 		void	RebuildTimeTable();
 		// [FmGenEngine] 追加。CSM は 27h の bit7-6 が 10 のときだけ
 		bool	IsCSM() { return (regtc & 0xc0) == 0x80; }
@@ -121,7 +122,8 @@ namespace FM
 
 	private:
 		uint8	prescale = 0;
-		
+		uint8	prelatch = 1;			// [FmGenEngine] 追加。SelectPrescaler を参照
+
 	protected:
 		Chip	chip;
 		PSG		psg;
@@ -199,6 +201,7 @@ namespace FM
 		// ACh-AEh に 1 つだけ覚える
 		uint8	fnum2[2] = {};
 		ISample	left_ = 0, right_ = 0;	// [FmGenEngine] 追加。次のサンプルに回る分
+		bool	extdac = true;			// [FmGenEngine] 追加。外付けの DAC (YM3016) の丸めを掛ける
 
 		uint	reg29 = 0;		// OPNA only?
 		
@@ -441,6 +444,7 @@ namespace FM
 
 	protected:
 		int		dacstep = 7;	// DAC が 0 をまたぐ所で余分に跳ぶ大きさ (9 ビットの 1 段が 1)
+		int		outshift = 5;	// オペレータの 14 ビットの出力から捨てる、下の桁の数
 
 	private:
 		virtual void Intr(bool) {}

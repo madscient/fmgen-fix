@@ -62,6 +62,11 @@ public:
 	
 	void SetVolume(int vol);
 	void SetChannelMask(int c);
+
+	// [FmGenEngine] 追加。YMF288 に内蔵のものは、段の大きさが違い、TP 0-7 で鳴らない。
+	// 呼んだ後に SetVolume で表を作り直すこと
+	enum Type { typeYM2608, typeYMF288 };
+	void SetType(Type t) { type = t; }
 	
 	void Reset();
 	void SetReg(uint regnum, uint8 data);
@@ -84,6 +89,7 @@ protected:
 	uint32 nperiodbase = 0;
 	int volume = 0;
 	int mask = 0;
+	Type type = typeYM2608;		// [FmGenEngine] 追加
 
 	static uint8 enveloptable[16][64];
 	static uint noisetable[noisetablesize];
